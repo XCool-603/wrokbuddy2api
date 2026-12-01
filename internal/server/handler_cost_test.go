@@ -9,6 +9,7 @@ import (
 
 	"workbuddy2api/internal/auth"
 	"workbuddy2api/internal/pool"
+	"workbuddy2api/internal/session"
 )
 
 // sseWithCredit 末帧带 usage.credit 的流式响应：2.0 credit / 2000 token。
@@ -262,5 +263,39 @@ func TestStatusModelCostsLedger(t *testing.T) {
 				t.Errorf("u2 cost_per_1k=%v want 0", row.CostPer1k)
 			}
 		}
+	}
+}
+
+// TestStickyUnbindsForMoreUrgentExpiringAccount 付费模型下即使存在历史粘性绑定，
+// 若粘性账号无快过期积分而同域内存在快过期账号，网关必须解绑并优先消耗快过期积分。
+func TestStickyUnbindsForMoreUrgentExpiringAccount(t *testing.T) {
+	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+		return 200, sseWithCredit, true
+	})
+	p := testPoolWith(
+		&auth.Auth{UID: "stable-sticky", AccessToken: "at-stable", ExpiresAt: 9999999999},
+		&auth.Auth{UID: "expiring-acct", AccessToken: "at-exp", ExpiresAt: 9999999999},
+	)
+	p.SetCreditsDetailed("stable-sticky", 3000, 0)
+	p.SetCreditsWithExpiry("expiring-acct", 200, 50, time.Now().Add(3*time.Hour))
+
+	sess := session.New(session.Config{
+		TTL:               time.Minute,
+		AvailableForModel: p.AvailableUIDsForModel,
+	})
+	sess.Bind("conv-exp-1", "stable-sticky")
+
+	h := NewHandler(Config{Pool: p, Upstream: up, Session: sess, SoftCooldown: time.Minute})
+	rec := httptest.NewRecorder()
+	body := `{"model":"glm-5.3","conversation_id":"conv-exp-1","messages":[{"role":"user","content":"hi"}],"stream":true}`
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+	if rec.Code != 200 {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	stExp, _ := p.Status("expiring-acct")
+	stStable, _ := p.Status("stable-sticky")
+	if stExp.SuccessCount != 1 || stStable.SuccessCount != 0 {
+		t.Errorf("应解绑并优先命中 expiring-acct: exp=%d stable=%d", stExp.SuccessCount, stStable.SuccessCount)
 	}
 }

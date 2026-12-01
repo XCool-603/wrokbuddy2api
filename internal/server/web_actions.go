@@ -863,8 +863,9 @@ func (h *Handler) onboardNewAccountAsync(a *auth.Auth) {
 	}
 	go func(acct *auth.Auth) {
 		up := h.cfg.Upstream
-		if rem, expiring, _, _, err := up.ResourceSummary(acct); err == nil && h.cfg.Pool != nil {
-			h.cfg.Pool.SetCreditsDetailed(acct.UID, rem, expiring)
+		soon := h.expiringSoonWindow()
+		if rem, buckets, err := up.UserResourceDetailed(acct, soon); err == nil && h.cfg.Pool != nil {
+			h.cfg.Pool.SetCreditsWithExpiry(acct.UID, rem, buckets.Expiring, buckets.EarliestExpireAt)
 		}
 		if acct.IsGlobal() {
 			return
@@ -875,8 +876,8 @@ func (h *Handler) onboardNewAccountAsync(a *auth.Auth) {
 		}
 		if err := up.AdoptBuddyWithUnlock(acct); err == nil {
 			log.Printf("INFO: [onboard] auto adopted buddy for new account %s (+300)", logfmt.Label(acct.UID, acct.Nickname))
-			if rem, expiring, _, _, qerr := up.ResourceSummary(acct); qerr == nil && h.cfg.Pool != nil {
-				h.cfg.Pool.SetCreditsDetailed(acct.UID, rem, expiring)
+			if rem, buckets, qerr := up.UserResourceDetailed(acct, soon); qerr == nil && h.cfg.Pool != nil {
+				h.cfg.Pool.SetCreditsWithExpiry(acct.UID, rem, buckets.Expiring, buckets.EarliestExpireAt)
 			}
 		}
 	}(a)
@@ -1093,10 +1094,10 @@ func (h *Handler) handleActionTasks(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		after := beforeCredits[a.UID]
-		if rem, buckets, qerr := up.UserResourceDetailed(a, 0); qerr == nil {
+		if rem, buckets, qerr := up.UserResourceDetailed(a, h.expiringSoonWindow()); qerr == nil {
 			after = rem
 			if h.cfg.Pool != nil {
-				h.cfg.Pool.SetCreditsDetailed(a.UID, rem, buckets.Expiring)
+				h.cfg.Pool.SetCreditsWithExpiry(a.UID, rem, buckets.Expiring, buckets.EarliestExpireAt)
 			}
 		}
 		delta := after - beforeCredits[a.UID]

@@ -313,7 +313,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		for i := 0; retryUsed < maxRetry && i < maxTotal; i++ {
 			// 选号：粘性号优先（PickByUIDForModel 已校验该模型可用性 + 在途未满），否则普通轮换。
+			// 若当前走付费/未知模型且池内存在更紧急的快过期积分账号，主动解绑旧粘性以优先消耗快过期积分。
 			var acct *auth.Auth
+			if stickyUID != "" && !h.isFreeTierModel(realm, bareModel, candModel) &&
+				h.cfg.Pool.HasMoreUrgentExpiring(stickyUID, bareModel, realm, reqOwner) {
+				unbindSticky()
+			}
 			if stickyUID != "" {
 				acct = h.cfg.Pool.PickByUIDForModel(stickyUID, bareModel)
 				if acct == nil || (realm != "" && acct.Realm() != realm) {

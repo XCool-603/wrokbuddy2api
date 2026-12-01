@@ -37,8 +37,9 @@ type Status struct {
 	Nickname      string    `json:"nickname,omitempty"`
 	Provider      string    `json:"provider,omitempty"`
 	FilePath      string    `json:"file_path,omitempty"`
-	Credits       int64     `json:"credits"`
-	CreditsExpiring int64   `json:"credits_expiring,omitempty"`
+	Credits           int64     `json:"credits"`
+	CreditsExpiring   int64     `json:"credits_expiring,omitempty"`
+	CreditsExpiringAt time.Time `json:"credits_expiring_at,omitempty"`
 	Cooling       bool      `json:"cooling"`
 	CoolKind      string    `json:"cool_kind,omitempty"`
 	CoolRemaining int64     `json:"cool_remaining_sec,omitempty"`
@@ -113,7 +114,8 @@ type entry struct {
 	// （issue:积分过期）。持久化（stateAccount.CreditsExpiring）：重启后到下次
 	// 签到之间第四因子（weightOf ×8）不应失忆——签到 09:00/21:00 定期刷新，
 	// 窗口外重启会丢快过期积分偏好，可能让奖励积分到期作废。
-	creditsExpiring int64
+	creditsExpiring   int64
+	creditsExpiringAt time.Time
 	successCount    int64     // 累计成功
 	// errTotal 累计错误（终身累计，仅状态展示用；选号权重不消费——原「成功率」
 	// 因子已删，见 pick.weightOf 注释与 success-ema-review）。
@@ -426,7 +428,8 @@ type stateAccount struct {
 	// CreditsExpiring 快过期积分子集（credits 的子集）。持久化以保留第四因子
 	// （weightOf ×8）的快过期积分偏好——重启后到下次签到之间不应失忆。
 	// 零值也显式写出（运维口径，见 err_total 注释）。
-	CreditsExpiring int64 `json:"credits_expiring"`
+	CreditsExpiring   int64      `json:"credits_expiring"`
+	CreditsExpiringAt *time.Time `json:"credits_expiring_at,omitempty"`
 	// ModelCooldowns 6004 模型级独立冷却表（model → 冷却记录）。持久化：
 	// PR #96 把 6004 改成精确对齐上游重置墙钟后，单模型冷却可长达数小时，
 	// 跨重启是常态；不持久化导致每次重启 healthyForModel 失忆、重新踩一遍

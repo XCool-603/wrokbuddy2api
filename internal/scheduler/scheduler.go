@@ -436,7 +436,7 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 			continue
 		}
 		s.cfg.Pool.ReenableIfCredits(st.UID, remain)
-		s.cfg.Pool.SetCreditsDetailed(st.UID, remain, buckets.Expiring)
+		s.cfg.Pool.SetCreditsWithExpiry(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt)
 		oc.Credits = &remain
 		switch oc.Status {
 		case CheckinOK:
@@ -725,6 +725,41 @@ func (s *Scheduler) markRewardClaimed(uid string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rewardClaimed[uid] = travelDay(time.Now())
+}
+
+// SyncAllCredits 遍历全池非禁用账号（同时包含 CN 与 global 域），拉取最新余额与快过期分桶。
+// global 账号不走每日签到（D4 门控），由本入口定期补齐积分与过期时间，避免快过期积分调度失效。
+func (s *Scheduler) SyncAllCredits() {
+	if s == nil || s.cfg.Pool == nil || s.cfg.Upstream == nil {
+		return
+	}
+	soon := s.cfg.ExpiringSoonWindow
+	if soon <= 0 {
+		soon = 7 * 24 * time.Hour
+	}
+	for _, st := range s.cfg.Pool.List() {
+		if st.Disabled {
+			continue
+		}
+		a := s.cfg.Pool.AuthByUID(st.UID)
+		if a == nil || a.AccessTokenValue() == "" {
+			continue
+		}
+		if a.NeedsRefresh(checkinRefreshSkew) && a.RefreshTokenValue() != "" {
+			if rerr := s.cfg.Upstream.RefreshToken(a); rerr == nil {
+				a.BackfillRealm()
+				_ = a.SaveAtomic()
+			}
+		}
+		remain, buckets, err := s.cfg.Upstream.UserResourceDetailed(a, soon)
+		if err != nil {
+			continue
+		}
+		if st.Cooling && st.CoolKind == pool.CoolHard.String() {
+			s.cfg.Pool.ReenableIfCredits(st.UID, remain)
+		}
+		s.cfg.Pool.SetCreditsWithExpiry(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt)
+	}
 }
 
 // RunKeepaliveNow 立即对所有账号刷新 token；session 死亡的自动禁用。

@@ -172,6 +172,10 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 		if expiring > s.Credits {
 			expiring = s.Credits
 		}
+		var expiringAt time.Time
+		if expiring > 0 && s.CreditsExpiringAt != nil && !s.CreditsExpiringAt.IsZero() {
+			expiringAt = *s.CreditsExpiringAt
+		}
 		// （旧文件的 success_ema/error_ema 字段在 stateAccount 已删除，读取时被
 		placeholder := &auth.Auth{UID: uid}
 		if s.Realm != "" {
@@ -197,7 +201,8 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 			softStreak:       s.SoftStreak,
 			sessionDeadFails: s.SessionDeadFails,
 			consecutiveFails: s.ConsecutiveFails,
-			creditsExpiring:  expiring,
+			creditsExpiring:   expiring,
+			creditsExpiringAt: expiringAt,
 		}
 		// 恢复熔断器：breakerUntil 在未来才恢复（惰性过滤过期/零值，与落盘同口径）。
 		// retryCount 仅在 breakerUntil 未过期时恢复——已过期则归零（不保留无用退避指数）。
@@ -425,6 +430,11 @@ func (p *Pool) stateOverviewLocked() stateFile {
 		// 的不一致快照（模型级冷却不该污染账号级 coolKind/reason 域）。disabled
 		// 账号的 reason 是禁用原因，不在冷却语义内，照常保留。
 		// 与 statusOf（state.go）共用 cooledReasonLocked，保证落盘与查询同口径。
+		var creditsExpiringAt *time.Time
+		if e.creditsExpiring > 0 && !e.creditsExpiringAt.IsZero() {
+			cea := e.creditsExpiringAt
+			creditsExpiringAt = &cea
+		}
 		coolKind, reason := cooledReasonLocked(e, now)
 		sf.Accounts[uid] = stateAccount{
 			Credits:          e.credits,
@@ -444,8 +454,9 @@ func (p *Pool) stateOverviewLocked() stateFile {
 			DegradeUntil:     degradeUntil,
 			BreakerUntil:     breakerUntil,
 			RetryCount:       retryCount,
-			CreditsExpiring:  e.creditsExpiring,
-			ModelCooldowns:   mcs,
+			CreditsExpiring:   e.creditsExpiring,
+			CreditsExpiringAt: creditsExpiringAt,
+			ModelCooldowns:    mcs,
 			ModelCosts:       mcosts,
 			Realm:            e.a.Realm(),
 			RawUID:           e.a.RawUID(),

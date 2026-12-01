@@ -341,6 +341,7 @@ func main() {
 		AllowLocalhost:     cfg.AllowLocalhost,
 		CheckinEnabled:     &cfg.Schedule.CheckinEnabled,
 		CheckinHours:       cfg.Schedule.CheckinHours,
+		ExpiringSoon:       cfg.ExpiringSoonDur,
 		Session:      sessRouter,
 		StickyCount:  sessCount,
 		RedisMode:    redisMode,
@@ -377,6 +378,17 @@ func main() {
 		case <-time.After(1 * time.Second):
 			h.WarmupCreditsAsync()
 		case <-ctx.Done():
+			return
+		}
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				h.WarmupCreditsAsync()
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 

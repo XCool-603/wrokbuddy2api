@@ -115,6 +115,15 @@ type Config struct {
 	CheckinEnabled *bool
 	// CheckinHours 每日定时自动签到小时列表（CST，空则默认 [9, 21]）
 	CheckinHours []int
+	// ExpiringSoon 快过期积分判定窗口（<=0 时回落默认 7 天）
+	ExpiringSoon time.Duration
+}
+
+func (h *Handler) expiringSoonWindow() time.Duration {
+	if h != nil && h.cfg.ExpiringSoon > 0 {
+		return h.cfg.ExpiringSoon
+	}
+	return 7 * 24 * time.Hour
 }
 
 // notFoundCooldown 上游 404 的固定短冷却时长。
@@ -127,7 +136,7 @@ const wafCooldownBase = 60 * time.Second
 const ServiceName = "workbuddy2api"
 
 // CurrentVersion 当前发布版本
-const CurrentVersion = "v1.2.56"
+const CurrentVersion = "v1.2.57"
 
 // dumpReqMinBytes WB2A_DUMP_REQ 调试落盘的"大请求"固定阈值（4MB）。
 const dumpReqMinBytes = 4 << 20

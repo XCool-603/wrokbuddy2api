@@ -1544,6 +1544,8 @@ type CreditBuckets struct {
 	Expiring int64
 	// Stable 其余有效积分（到期时间更远或无到期时间）。
 	Stable int64
+	// EarliestExpireAt 快过期积分中最早的到期时刻（零值表示无有效到期时刻）。
+	EarliestExpireAt time.Time
 }
 
 // Total 返回两桶合计可用积分（= UserResource 的 remain 口径）。
@@ -1581,11 +1583,14 @@ func (c *Client) UserResourceDetailed(a *auth.Auth, soon time.Duration) (remain 
 		}
 		remain += r
 		// 分桶：仅 soon>0 且能解析出有效到期时间、且确实在窗口内 → Expiring。
-		if soon > 0 && r > 0 && acct.CycleEndTime != "" {
+		if soon > 0 && r > 0 && acct.CycleEndTime != "" && acct.Status != 3 {
 			// 上游时间为 UTC+8 墙钟（与 softRateResetLoc 同口径，官网展示时区）。
 			if end, perr := time.ParseInLocation(packageEndLayout, acct.CycleEndTime, softRateResetLoc); perr == nil {
 				if !end.After(now.Add(soon)) {
 					buckets.Expiring += r
+					if buckets.EarliestExpireAt.IsZero() || end.Before(buckets.EarliestExpireAt) {
+						buckets.EarliestExpireAt = end
+					}
 					continue
 				}
 			}
@@ -1630,7 +1635,7 @@ type userResourceResp struct {
 // workbuddy.ai /billing/meter/*（404 fallback /v2），CN 账号维持
 // /v2/billing/meter/get-user-resource（现状逐字，零回归）。
 func (c *Client) getUserResourceBody(a *auth.Auth) (*userResourceResp, error) {
-	now := time.Now()
+	now := time.Now().In(softRateResetLoc)
 	body := map[string]any{
 		"PageNumber":               1,
 		"PageSize":                 100,
@@ -1749,18 +1754,19 @@ type CreditPackDetail struct {
 
 // CreditBreakdown 账号的精确积分总额度与按包分类明细。
 type CreditBreakdown struct {
-	Remain          float64            `json:"remain"`
-	Total           float64            `json:"total"`
-	Used            float64            `json:"used"`
-	ActiveTotal     float64            `json:"active_total"`
-	BaseRemain      float64            `json:"base_remain"`
-	BonusRemain     float64            `json:"bonus_remain"`
-	PurchasedRemain float64            `json:"purchased_remain"`
-	ExpiringRemain  float64            `json:"expiring_remain"`
-	TotalDosage     int64              `json:"total_dosage,omitempty"`
-	PackCount       int                `json:"pack_count"`
-	ActivePackCount int                `json:"active_pack_count"`
-	Packs           []CreditPackDetail `json:"packs,omitempty"`
+	Remain           float64            `json:"remain"`
+	Total            float64            `json:"total"`
+	Used             float64            `json:"used"`
+	ActiveTotal      float64            `json:"active_total"`
+	BaseRemain       float64            `json:"base_remain"`
+	BonusRemain      float64            `json:"bonus_remain"`
+	PurchasedRemain  float64            `json:"purchased_remain"`
+	ExpiringRemain   float64            `json:"expiring_remain"`
+	EarliestExpireAt time.Time          `json:"earliest_expire_at,omitempty"`
+	TotalDosage      int64              `json:"total_dosage,omitempty"`
+	PackCount        int                `json:"pack_count"`
+	ActivePackCount  int                `json:"active_pack_count"`
+	Packs            []CreditPackDetail `json:"packs,omitempty"`
 }
 
 func roundCredit2(v float64) float64 {
@@ -1843,10 +1849,12 @@ func (c *Client) UserResourceBreakdown(a *auth.Auth, soon time.Duration) (Credit
 
 		isActive := p.Status == 0 && remain > 0
 		expiringSoon := false
+		var expireAt time.Time
 		if soon > 0 && isActive && strings.TrimSpace(p.CycleEndTime) != "" {
 			if t, perr := time.ParseInLocation(packageEndLayout, strings.TrimSpace(p.CycleEndTime), softRateResetLoc); perr == nil {
 				if !t.After(cutoff) {
 					expiringSoon = true
+					expireAt = t
 				}
 			}
 		}
@@ -1868,6 +1876,9 @@ func (c *Client) UserResourceBreakdown(a *auth.Auth, soon time.Duration) (Credit
 			}
 			if expiringSoon {
 				bd.ExpiringRemain += remain
+				if bd.EarliestExpireAt.IsZero() || expireAt.Before(bd.EarliestExpireAt) {
+					bd.EarliestExpireAt = expireAt
+				}
 			}
 		}
 

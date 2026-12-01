@@ -208,6 +208,10 @@ func (p *Pool) NoteModelCost(uid, model string, credit float64, tokens int) {
 				d = e.creditsExpiring
 			}
 			e.creditsExpiring -= d
+			if e.creditsExpiring <= 0 {
+				e.creditsExpiring = 0
+				e.creditsExpiringAt = time.Time{}
+			}
 		}
 	}
 	if e.modelCost == nil {
@@ -514,6 +518,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		FilePath:          e.a.FilePath,
 		Credits:           e.credits,
 		CreditsExpiring:   e.creditsExpiring,
+		CreditsExpiringAt: e.creditsExpiringAt,
 		// Cooling 口径含连败降权（degradeUntil）与模型级 6004 限流（hasModelCooling）：
 		// 处于冷却期或存在模型被限流的账号不可选该模型，运维在 /status 应看到它处于非健康态。
 		Cooling: now.Before(e.until) || now.Before(e.breakerUntil) || now.Before(e.degradeUntil) || hasModelCooling,

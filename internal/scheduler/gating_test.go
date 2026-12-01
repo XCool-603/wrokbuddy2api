@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"workbuddy2api/internal/auth"
 	"workbuddy2api/internal/pool"
@@ -222,5 +223,44 @@ func TestRunKeepaliveStillRefreshesGlobal(t *testing.T) {
 	}
 	if a.AccessToken != "new" {
 		t.Errorf("global token 未刷新: %s", a.AccessToken)
+	}
+}
+
+// TestSyncAllCreditsCoversBothCNAndGlobal 验证 SyncAllCredits 同时拉取 CN 与 global 账号的
+// 余额、快过期积分及最早到期时刻。
+func TestSyncAllCreditsCoversBothCNAndGlobal(t *testing.T) {
+	cnExp := "2026-12-03 10:00:00"
+	glExp := "2026-12-02 08:30:00"
+	cnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"code":0,"data":{"Response":{"Data":{"Accounts":[{"PackageName":"CN奖励","CycleEndTime":"` + cnExp + `","CycleCapacitySize":500,"CycleCapacityRemain":120,"CycleCapacityUsed":380}]}}}}`))
+	}))
+	defer cnSrv.Close()
+	glSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"code":0,"data":{"Response":{"Data":{"Accounts":[{"PackageName":"Bonus Pack","CycleEndTime":"` + glExp + `","CycleCapacitySize":300,"CycleCapacityRemain":90,"CycleCapacityUsed":210}]}}}}`))
+	}))
+	defer glSrv.Close()
+
+	p := pool.New("")
+	p.Add(&auth.Auth{UID: "cn1", AccessToken: "at-cn", RefreshToken: "rt-cn", ExpiresAt: 9999999999})
+	p.Add(&auth.Auth{UID: "gl1", AccessToken: "at-gl", RefreshToken: "rt-gl", ExpiresAt: 9999999999, Domain: "www.workbuddy.ai"})
+
+	up := &upstream.Client{
+		HTTP:              cnSrv.Client(),
+		ChatBaseCN:        cnSrv.URL,
+		BillingBaseCN:     cnSrv.URL,
+		ChatBaseGlobal:    glSrv.URL,
+		BillingBaseGlobal: glSrv.URL,
+		GlobalEnabled:     true,
+	}
+	s := New(Config{Pool: p, Upstream: up, ExpiringSoonWindow: 30 * 24 * time.Hour})
+	s.SyncAllCredits()
+
+	stCN, _ := p.Status("cn1")
+	stGL, _ := p.Status("gl1")
+	if stCN.Credits != 120 || stCN.CreditsExpiring != 120 || stCN.CreditsExpiringAt.IsZero() {
+		t.Errorf("cn1 sync mismatch: %+v", stCN)
+	}
+	if stGL.Credits != 90 || stGL.CreditsExpiring != 90 || stGL.CreditsExpiringAt.IsZero() {
+		t.Errorf("gl1 sync mismatch: %+v", stGL)
 	}
 }

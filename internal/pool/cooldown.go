@@ -27,6 +27,12 @@ func (p *Pool) SetCredits(uid string, credits int64) {
 // SetCreditsDetailed 更新账号余额总量 + 快过架子集（签到时调用，供优先消耗快过期积分）。
 // expiring 会被钳到 [0, credits]：上游分桶异常时不污染权重。
 func (p *Pool) SetCreditsDetailed(uid string, credits, expiring int64) {
+	p.SetCreditsWithExpiry(uid, credits, expiring, time.Time{})
+}
+
+// SetCreditsWithExpiry 更新账号余额总量、快过期积分子集以及最早快过期截止时刻。
+// expiring 会被钳到 [0, credits]；expiring<=0 时同步清空截止时刻。
+func (p *Pool) SetCreditsWithExpiry(uid string, credits, expiring int64, earliestExpireAt time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e := p.entryLocked(uid); e != nil {
@@ -38,6 +44,11 @@ func (p *Pool) SetCreditsDetailed(uid string, credits, expiring int64) {
 		}
 		e.credits = credits
 		e.creditsExpiring = expiring
+		if expiring <= 0 {
+			e.creditsExpiringAt = time.Time{}
+		} else {
+			e.creditsExpiringAt = earliestExpireAt
+		}
 		p.dirty.Store(true)
 	}
 }

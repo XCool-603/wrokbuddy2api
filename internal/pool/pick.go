@@ -204,43 +204,58 @@ func (p *Pool) pickInternal(tried map[string]bool, reqModel, realm string, owner
 		}
 	}
 	ws := make([]weighted, 0, len(cands))
-	for _, e := range cands {
-		ti, ci := costTier(e)
-		if ti == bestTier {
+	if expCohort, useExpiring := filterExpiringCohort(cands); useExpiring && (bestTier > 0 || reqModel == "") {
+		// 快过期积分绝对优先（issue:积分过期）：仅在无已知免费账号（bestTier > 0 或未指定模型）时生效，
+		// 避免把快过期积分浪费在可免费调用的模型上；一旦进入付费/未知路径，排除所有无快过期积分的账号，
+		// 并只从最早到期梯队（minExpireAt + expiringCohortWindow）中挑选，防止到期作废。
+		for _, e := range expCohort {
+			ti, ci := costTier(e)
 			ws = append(ws, weighted{e: e, w: p.weightOf(e, maxCredits, now), tier: ti, cost1k: ci})
 		}
-	}
-	// 等权重洗牌：仅当存在权重并列（epsilon 比较，防浮点微差让洗牌静默失效）且
-	// 候选数超过 top5 时，才对 ws 做 Fisher-Yates 洗牌（且**不消耗 p.randInt64N
-	// 注入源**，避免改变 pickWeighted 的确定性语义，见 TestPickDeterministicViaSet
-	// RandomSource）。权重全等或存在并列时，按字典序截断会让 uid 靠后的账号永远
-	// 进不了 top5（惊群测试 c00 集中 79/100 的根因：c05..c09 被字典序截断、LRU
-	// 兜底又只在 top5 内转）。洗牌用独立的 time-seeded 源，只在截断边界制造等
-	// 权重随机次序，不影响加权抽签本身的确定性。
-	if len(ws) > 5 {
-		eq := false
-		for i := 1; i < len(ws); i++ {
-			if math.Abs(ws[i].w-ws[0].w) < weightEpsilon {
-				eq = true
-				break
+		shuffleEqualWeights(ws, now)
+		sort.SliceStable(ws, func(i, j int) bool {
+			ti, tj := ws[i].e.creditsExpiringAt, ws[j].e.creditsExpiringAt
+			if !ti.Equal(tj) {
+				if ti.IsZero() {
+					return false
+				}
+				if tj.IsZero() {
+					return true
+				}
+				return ti.Before(tj)
+			}
+			if ws[i].w != ws[j].w {
+				return ws[i].w > ws[j].w
+			}
+			return ws[i].e.a.UID < ws[j].e.a.UID
+		})
+	} else {
+		for _, e := range cands {
+			ti, ci := costTier(e)
+			if ti == bestTier {
+				ws = append(ws, weighted{e: e, w: p.weightOf(e, maxCredits, now), tier: ti, cost1k: ci})
 			}
 		}
-		if eq {
-			shuf := rand.New(rand.NewPCG(uint64(now.UnixNano()), uint64(len(ws))))
-			shuf.Shuffle(len(ws), func(i, j int) { ws[i], ws[j] = ws[j], ws[i] })
-		}
+		// 等权重洗牌：仅当存在权重并列（epsilon 比较，防浮点微差让洗牌静默失效）且
+		// 候选数超过 top5 时，才对 ws 做 Fisher-Yates 洗牌（且**不消耗 p.randInt64N
+		// 注入源**，避免改变 pickWeighted 的确定性语义，见 TestPickDeterministicViaSet
+		// RandomSource）。权重全等或存在并列时，按字典序截断会让 uid 靠后的账号永远
+		// 进不了 top5（惊群测试 c00 集中 79/100 的根因：c05..c09 被字典序截断、LRU
+		// 兜底又只在 top5 内转）。洗牌用独立的 time-seeded 源，只在截断边界制造等
+		// 权重随机次序，不影响加权抽签本身的确定性。
+		shuffleEqualWeights(ws, now)
+		sort.SliceStable(ws, func(i, j int) bool {
+			// costTier 硬过滤后 ws 全员同层，但仍按 cost1k 升序排（tier 2 层内单价低者
+			// 在前；tier 0/1 层 cost1k 恒 0，本比较退化为权重比较）——读缓存字段不现算。
+			if ws[i].cost1k != ws[j].cost1k {
+				return ws[i].cost1k < ws[j].cost1k // 收费层：单价低的在前
+			}
+			if ws[i].w != ws[j].w {
+				return ws[i].w > ws[j].w
+			}
+			return ws[i].e.a.UID < ws[j].e.a.UID // 稳定兜底（洗牌后此项几乎不触发）
+		})
 	}
-	sort.SliceStable(ws, func(i, j int) bool {
-		// costTier 硬过滤后 ws 全员同层，但仍按 cost1k 升序排（tier 2 层内单价低者
-		// 在前；tier 0/1 层 cost1k 恒 0，本比较退化为权重比较）——读缓存字段不现算。
-		if ws[i].cost1k != ws[j].cost1k {
-			return ws[i].cost1k < ws[j].cost1k // 收费层：单价低的在前
-		}
-		if ws[i].w != ws[j].w {
-			return ws[i].w > ws[j].w
-		}
-		return ws[i].e.a.UID < ws[j].e.a.UID // 稳定兜底（洗牌后此项几乎不触发）
-	})
 	cands = cands[:0]
 	for _, c := range ws {
 		cands = append(cands, c.e)
@@ -368,6 +383,106 @@ type weighted struct {
 	w      float64
 	tier   int     // costTier 结果缓存（0 免费 / 1 无观测 / 2 收费）
 	cost1k float64 // CostPer1k 缓存（tier 2 排序用；tier 0/1 恒 0）
+}
+
+// shuffleEqualWeights 对存在并列权重的长候选表做 Fisher-Yates 洗牌，避免 top5 截断饿死。
+func shuffleEqualWeights(ws []weighted, now time.Time) {
+	if len(ws) <= 5 {
+		return
+	}
+	eq := false
+	for i := 1; i < len(ws); i++ {
+		if math.Abs(ws[i].w-ws[0].w) < weightEpsilon {
+			eq = true
+			break
+		}
+	}
+	if !eq {
+		return
+	}
+	shuf := rand.New(rand.NewPCG(uint64(now.UnixNano()), uint64(len(ws))))
+	shuf.Shuffle(len(ws), func(i, j int) { ws[i], ws[j] = ws[j], ws[i] })
+}
+
+// expiringCohortWindow 同批快过期梯队的时间容差：与最早到期账号相差在该窗口内的账号
+// 允许并行分流（避免突发并发打爆单一账号限流），更晚到期的账号等待前批耗尽后再启用。
+const expiringCohortWindow = time.Hour
+
+// filterExpiringCohort 从候选集中提取必须优先消耗的快过期账号子集。
+// 若存在任何 creditsExpiring>0 且 credits>0 的账号，则返回其中处于最早到期梯队的子集与 true；
+// 否则返回 nil, false（调用方回落常规选号策略）。
+func filterExpiringCohort(cands []*entry) ([]*entry, bool) {
+	var exp []*entry
+	var minExpireAt time.Time
+	for _, e := range cands {
+		if e.creditsExpiring > 0 && e.credits > 0 {
+			exp = append(exp, e)
+			if !e.creditsExpiringAt.IsZero() && (minExpireAt.IsZero() || e.creditsExpiringAt.Before(minExpireAt)) {
+				minExpireAt = e.creditsExpiringAt
+			}
+		}
+	}
+	if len(exp) == 0 {
+		return nil, false
+	}
+	if minExpireAt.IsZero() {
+		return exp, true
+	}
+	cutoff := minExpireAt.Add(expiringCohortWindow)
+	urgent := make([]*entry, 0, len(exp))
+	for _, e := range exp {
+		if !e.creditsExpiringAt.IsZero() && !e.creditsExpiringAt.After(cutoff) {
+			urgent = append(urgent, e)
+		}
+	}
+	if len(urgent) == 0 {
+		return exp, true
+	}
+	return urgent, true
+}
+
+// HasMoreUrgentExpiring 报告池内是否存在比粘性账号 uid 更紧急的快过期健康账号。
+// 用于防止长会话粘性锁定在无快过期积分（或到期较晚）的账号上，导致即将过期的积分无法被优先消耗。
+// 当该模型已有已实测免费的可用账号（tier 0）时返回 false，避免为消耗快过期积分而放弃免费额度。
+func (p *Pool) HasMoreUrgentExpiring(uid, reqModel, realm, owner string) bool {
+	if p == nil || uid == "" {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	now := time.Now()
+	var cands []*entry
+	for _, e := range p.byUID {
+		if realm != "" && e.a.Realm() != realm {
+			continue
+		}
+		if !IsOwnerMatch(e.a.OwnerValue(), owner) {
+			continue
+		}
+		isHealthy := e.healthy(now)
+		if reqModel != "" {
+			isHealthy = e.healthyForModel(now, reqModel)
+		}
+		if !isHealthy || p.inFlightFull(e) {
+			continue
+		}
+		if reqModel != "" {
+			if mc, ok := e.modelCostOf(reqModel, now); ok && mc.CostPer1k <= 0 {
+				return false // 有实测免费账号，不抢占快过期账号
+			}
+		}
+		cands = append(cands, e)
+	}
+	urgent, ok := filterExpiringCohort(cands)
+	if !ok {
+		return false
+	}
+	for _, e := range urgent {
+		if e.a.UID == uid {
+			return false
+		}
+	}
+	return true
 }
 
 // expiringWeight 快过期积分占比的权重系数（三因子之一，issue:积分过期）。

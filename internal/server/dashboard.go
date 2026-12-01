@@ -326,13 +326,14 @@ func (h *Handler) fetchAndSyncCredit(a *auth.Auth, uid string) bool {
 			_ = a.SaveAtomic()
 		}
 	}
-	bd, err := h.cfg.Upstream.UserResourceBreakdown(a, 7*24*time.Hour)
+	soon := h.expiringSoonWindow()
+	bd, err := h.cfg.Upstream.UserResourceBreakdown(a, soon)
 	if err != nil && a.RefreshTokenValue() != "" {
 		// 若遇过期 401，强制刷新一次 Token 后重试
 		if rerr := h.cfg.Upstream.RefreshToken(a); rerr == nil {
 			a.BackfillRealm()
 			_ = a.SaveAtomic()
-			bd, err = h.cfg.Upstream.UserResourceBreakdown(a, 7*24*time.Hour)
+			bd, err = h.cfg.Upstream.UserResourceBreakdown(a, soon)
 		}
 	}
 	if err != nil {
@@ -342,8 +343,12 @@ func (h *Handler) fetchAndSyncCredit(a *auth.Auth, uid string) bool {
 	creditDetailCache[uid] = bd
 	creditDetailMu.Unlock()
 
-	remain := int64(bd.Remain)
-	h.cfg.Pool.SetCreditsDetailed(uid, remain, int64(bd.ExpiringRemain))
+	remain := int64(math.Ceil(bd.Remain))
+	expiring := int64(math.Ceil(bd.ExpiringRemain))
+	if expiring > remain {
+		expiring = remain
+	}
+	h.cfg.Pool.SetCreditsWithExpiry(uid, remain, expiring, bd.EarliestExpireAt)
 	if h.alertMgr != nil && remain < int64(h.alertMgr.cfg.MinCredit) {
 		h.alertMgr.NotifyLowCredit(uid, a.Nickname, remain)
 	}
@@ -574,6 +579,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		Filename          string                    `json:"filename"`
 		Credits           int64                     `json:"credits"`
 		CreditsExpiring   int64                     `json:"credits_expiring,omitempty"`
+		CreditsExpiringAt time.Time                 `json:"credits_expiring_at,omitempty"`
 		CreditDetail      *upstream.CreditBreakdown `json:"credit_detail,omitempty"`
 		Disabled          bool                    `json:"disabled"`
 		DisabledReason    string                  `json:"disabled_reason"`
@@ -679,6 +685,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 			}
 			item.Credits = matched.Credits
 			item.CreditsExpiring = matched.CreditsExpiring
+			item.CreditsExpiringAt = matched.CreditsExpiringAt
 			item.Disabled = matched.Disabled
 			item.DisabledReason = matched.DisabledReason
 			item.ManualDisabled = matched.ManualDisabled
