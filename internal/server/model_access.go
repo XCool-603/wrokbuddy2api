@@ -287,6 +287,9 @@ func (h *Handler) isModelEntryAllowedForUser(u *usermgr.User, entry map[string]a
 	if isDshVirtualModel(id, stripModelRealmPrefix(id)) || isVideoModel(id) {
 		return matchesAllowedModelList(u.AllowedModels, id)
 	}
+	if ownedBy, _ := entry["owned_by"].(string); ownedBy == "alias" || ownedBy == "custom" {
+		return matchesAllowedModelList(u.AllowedModels, id)
+	}
 
 	if credits, _ := entry["credits"].(string); credits != "" && IsFreeCredits(credits) {
 		return true

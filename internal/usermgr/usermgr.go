@@ -49,6 +49,7 @@ type User struct {
 	ModelScope      string   `json:"model_scope,omitempty"`       // "" / "all" = 不限模型；"free_only" = 仅免费模型与 allowed_models
 	AllowedModels   []string `json:"allowed_models,omitempty"`    // 管理员额外放行的指定模型列表（支持前缀或通配符 *）
 	AllowSharedPool bool     `json:"allow_shared_pool,omitempty"` // 是否允许使用管理员/公共账号池执行请求
+	APIOnly         bool     `json:"api_only,omitempty"`          // 是否禁止登录 Web 控制台（纯 API 共享密钥模式）
 }
 
 // NormalizeModelScope 规范化模型权限范围标识，默认返回 "all"。
@@ -215,6 +216,9 @@ func (m *Manager) Authenticate(username, password string) (*User, error) {
 	}
 	if u.Disabled {
 		return nil, errors.New("账号已被管理员禁用")
+	}
+	if u.APIOnly {
+		return nil, errors.New("该密钥仅限 API 调用，禁止登录 Web 控制台")
 	}
 
 	// 如果管理员密码为空（单机免密模式），且用户名为 admin，免密放行
@@ -612,8 +616,8 @@ func (m *Manager) SetUserQuota(username string, dailyLimit int64, rpm int) error
 	return m.saveLocked()
 }
 
-// SetUserPermissions 管理员设置用户的模型访问范围、额外允许的指定模型及共享账号池权限。
-func (m *Manager) SetUserPermissions(username, modelScope string, allowedModels []string, allowSharedPool *bool) error {
+// SetUserPermissions 管理员设置用户的模型访问范围、额外允许的指定模型、共享账号池权限与纯 API 限制。
+func (m *Manager) SetUserPermissions(username, modelScope string, allowedModels []string, allowSharedPool, apiOnly *bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -626,6 +630,9 @@ func (m *Manager) SetUserPermissions(username, modelScope string, allowedModels 
 	if u.Role == RoleAdmin && normalizedScope != ModelScopeAll {
 		return errors.New("管理员账号默认拥有全部模型权限，不能限制模型范围")
 	}
+	if u.Role == RoleAdmin && apiOnly != nil && *apiOnly {
+		return errors.New("管理员账号不能设为纯 API 禁止登录模式")
+	}
 
 	if normalizedScope == ModelScopeFreeOnly {
 		u.ModelScope = ModelScopeFreeOnly
@@ -635,6 +642,9 @@ func (m *Manager) SetUserPermissions(username, modelScope string, allowedModels 
 	u.AllowedModels = NormalizeAllowedModels(allowedModels)
 	if allowSharedPool != nil {
 		u.AllowSharedPool = *allowSharedPool
+	}
+	if apiOnly != nil {
+		u.APIOnly = *apiOnly
 	}
 	return m.saveLocked()
 }

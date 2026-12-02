@@ -386,13 +386,22 @@ func (h *Handler) videoTaskGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleQueryVideoTask(w http.ResponseWriter, r *http.Request, taskID string) {
+	if reqUser := requestUser(r); reqUser != nil && reqUser.IsModelRestricted() {
+		allowed := h.isUserModelAllowed(reqUser, "cn:kling-video-v3") ||
+			h.isUserModelAllowed(reqUser, "kling-video-v3") ||
+			h.isUserModelAllowed(reqUser, "minimax-video-h3")
+		if !allowed {
+			writeOpenAIError(w, http.StatusForbidden, "model_not_allowed", modelAccessDeniedMessage("video"))
+			return
+		}
+	}
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "task_id is required")
 		return
 	}
 
-	acct := h.cfg.Pool.Pick("")
+	acct := h.cfg.Pool.PickExcludingForRealmAndOwner(nil, "", "cn", effectiveVideoReqOwner(r))
 	if acct == nil {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", "no available account in pool to query video task")
 		return

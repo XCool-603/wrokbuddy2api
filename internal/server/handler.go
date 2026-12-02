@@ -136,7 +136,7 @@ const wafCooldownBase = 60 * time.Second
 const ServiceName = "workbuddy2api"
 
 // CurrentVersion 当前发布版本
-const CurrentVersion = "v1.2.58"
+const CurrentVersion = "v1.2.59"
 
 // dumpReqMinBytes WB2A_DUMP_REQ 调试落盘的"大请求"固定阈值（4MB）。
 const dumpReqMinBytes = 4 << 20
@@ -231,14 +231,14 @@ func NewHandler(cfg Config) *Handler {
 	h.mux.HandleFunc("GET /v1/videos/tasks/{id}", h.withAuth(h.videoTaskGet))
 	h.mux.HandleFunc("GET /v1/videos/tasks", h.withAuth(h.videoTaskGet))
 	h.mux.HandleFunc("GET /v1/models", h.withAuth(h.models))
-	h.mux.HandleFunc("GET /status", h.withAuth(h.status))
-	h.mux.HandleFunc("GET /v1/stats", h.withAuth(h.stats))
-	h.mux.HandleFunc("POST /v1/stats/reset", h.withAuth(h.statsReset))
+	h.mux.HandleFunc("GET /status", h.withAdminAuth(h.status))
+	h.mux.HandleFunc("GET /v1/stats", h.withAdminAuth(h.stats))
+	h.mux.HandleFunc("POST /v1/stats/reset", h.withAdminAuth(h.statsReset))
 	// 运维管理端点（默认关闭，config admin.enabled 开启后生效）。
 	if cfg.AdminEnabled {
-		h.mux.HandleFunc("POST /admin/accounts/{uid}/disable", h.withAuth(h.adminAccountDisable))
-		h.mux.HandleFunc("POST /admin/accounts/{uid}/enable", h.withAuth(h.adminAccountEnable))
-		h.mux.HandleFunc("POST /admin/accounts/{uid}/revive", h.withAuth(h.adminAccountRevive))
+		h.mux.HandleFunc("POST /admin/accounts/{uid}/disable", h.withAdminAuth(h.adminAccountDisable))
+		h.mux.HandleFunc("POST /admin/accounts/{uid}/enable", h.withAdminAuth(h.adminAccountEnable))
+		h.mux.HandleFunc("POST /admin/accounts/{uid}/revive", h.withAdminAuth(h.adminAccountRevive))
 	}
 	h.mux.HandleFunc("GET /healthz", h.healthz)
 	h.RegisterWebUI()
@@ -318,6 +318,21 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		next(w, r)
 	}
+}
+
+// withAdminAuth 要求管理/运维型 API 端点仅限管理员（或未启用多租户时的全局主 API Key）访问，
+// 防止受限/普通租户通过共享 API Key 读取账号池资产或操纵系统状态。
+func (h *Handler) withAdminAuth(next http.HandlerFunc) http.HandlerFunc {
+	return h.withAuth(func(w http.ResponseWriter, r *http.Request) {
+		if h.cfg.UserMgr != nil {
+			u := requestUser(r)
+			if u == nil || u.Role != usermgr.RoleAdmin {
+				writeOpenAIError(w, http.StatusForbidden, "admin_required", "admin privileges required for this endpoint")
+				return
+			}
+		}
+		next(w, r)
+	})
 }
 
 // ---------------------------------------------------------------------------

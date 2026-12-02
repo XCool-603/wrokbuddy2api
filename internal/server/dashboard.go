@@ -541,8 +541,7 @@ func (h *Handler) isAccountOwnedBy(a *auth.Auth, user *usermgr.User) bool {
 }
 
 // isAccountVisibleTo 判定账号是否对当前用户可见。
-// 管理员恒可见全部账号；自己绑定的账号恒可见；
-// 公共/系统账号（owner 为空、"public"、"admin"、"u_admin"）对所有用户均可见。
+// 管理员（或单机免密未登录）可见全部账号；普通用户严格仅可见明确归属自己的账号，绝不暴露管理员或共享池账号资产。
 func (h *Handler) isAccountVisibleTo(a *auth.Auth, user *usermgr.User) bool {
 	if a == nil {
 		return false
@@ -551,10 +550,7 @@ func (h *Handler) isAccountVisibleTo(a *auth.Auth, user *usermgr.User) bool {
 		return true
 	}
 	owner := a.OwnerValue()
-	if owner == user.ID || owner == user.Username {
-		return true
-	}
-	return owner == "" || owner == "public" || owner == "admin" || owner == "u_admin"
+	return owner == user.ID || owner == user.Username
 }
 
 func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
@@ -848,9 +844,12 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 
 
 	// 状态统计：普通用户只统计属于自己的账号状态，管理员统计全局
+	isNonAdmin := user != nil && user.Role != usermgr.RoleAdmin
 	statTotal, statHealthy, statCooling, statDisabled, statInFlight := total, healthy, cooling, disabled, inFlightFull
-	if user != nil && user.Role != usermgr.RoleAdmin {
+	if isNonAdmin {
 		statTotal = len(accounts)
+		statInFlight = 0
+		sticky = 0
 		statHealthy, statCooling, statDisabled = 0, 0, 0
 		for _, it := range accounts {
 			if it.Disabled || it.ManualDisabled {
@@ -864,8 +863,33 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	models := h.modelList()
-	statsSnap := MetricsSnapshotOf()
-	h.enrichCredits(&statsSnap)
+	if isNonAdmin && user.IsModelRestricted() {
+		filteredModels := make([]map[string]any, 0, len(models))
+		for _, entry := range models {
+			if h.isModelEntryAllowedForUser(user, entry) {
+				filteredModels = append(filteredModels, entry)
+			}
+		}
+		models = filteredModels
+	}
+
+	var statsPayload any
+	var recentLogsPayload any
+	var ipWLPayload any
+	var netInfoPayload any
+	if isNonAdmin {
+		statsPayload = map[string]any{}
+		recentLogsPayload = []any{}
+		ipWLPayload = nil
+		netInfoPayload = nil
+	} else {
+		statsSnap := MetricsSnapshotOf()
+		h.enrichCredits(&statsSnap)
+		statsPayload = statsSnap
+		recentLogsPayload = GetRecentLogs()
+		ipWLPayload = h.GetIPWhitelist()
+		netInfoPayload = h.GetRuntimeNetworkInfo(r)
+	}
 
 	// APIKey：普通用户显示用户自己的 APIKey，管理员显示全局 APIKey
 	displayAPIKey := h.GetAPIKey()
@@ -888,13 +912,13 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		"checkinSummary": h.buildCheckinSummary(todayCheckedCount, cnAccountCount),
 		"models":         models,
 		"apiKey":         displayAPIKey,
-		"ipWhitelist":    h.GetIPWhitelist(),
-		"networkInfo":    h.GetRuntimeNetworkInfo(r),
+		"ipWhitelist":    ipWLPayload,
+		"networkInfo":    netInfoPayload,
 		"hasPassword":    h.GetWebPassword() != "",
 		"currentVersion": CurrentVersion,
 		"isDocker":       isDockerEnvironment(),
-		"recentLogs":     GetRecentLogs(),
-		"stats":          statsSnap,
+		"recentLogs":     recentLogsPayload,
+		"stats":          statsPayload,
 		"currentUser":    user,
 		"allowRegister":  h.cfg.UserMgr != nil && h.cfg.UserMgr.AllowRegister(),
 	})

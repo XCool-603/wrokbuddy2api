@@ -112,6 +112,9 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		UserMgr:         mgr,
 		AutoFreeEnabled: true,
 		GlobalEnabled:   true,
+		ModelAliases: map[string]string{
+			"deepseek-reasoner": "global:hy4free",
+		},
 	})
 
 	// 1. 通过管理接口创建受限共享用户：仅允许免费模型 + cn:glm-5 + global:claude-*，开启共享池
@@ -130,6 +133,7 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		"model_scope": "free_only",
 		"allowed_models": ["cn:glm-5", "global:claude-*"],
 		"allow_shared_pool": true,
+		"api_only": true,
 		"daily_limit": 100,
 		"rpm": 30
 	}`
@@ -181,7 +185,7 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 			t.Fatalf("expected restricted user /v1/models to include %q, got keys=%v", want, visibleIDs)
 		}
 	}
-	for _, forbid := range []string{"cn:gpt-5.2", "gpt-5.2", "cn:deepseek-v4.1-flash", "cn:claude-4.5-sonnet", "cn:kling-video-v3", "dsh"} {
+	for _, forbid := range []string{"cn:gpt-5.2", "gpt-5.2", "cn:deepseek-v4.1-flash", "cn:claude-4.5-sonnet", "cn:kling-video-v3", "dsh", "deepseek-reasoner"} {
 		if visibleIDs[forbid] {
 			t.Fatalf("restricted user /v1/models must NOT expose disallowed model %q", forbid)
 		}
@@ -271,5 +275,73 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 	h.ServeHTTP(dsW, dsReq)
 	if dsW.Code != http.StatusServiceUnavailable {
 		t.Fatalf("when allow_shared_pool=false and user has no accounts, should return 503, got %d: %s", dsW.Code, dsW.Body.String())
+	}
+
+	// 6. 安全防泄露校验：受限 API Key 绝不能访问 /status、/v1/stats、/v1/stats/reset 或 /v1/videos/tasks（避免暴露所有账号信息）
+	for _, ep := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/status"},
+		{http.MethodGet, "/v1/stats"},
+		{http.MethodPost, "/v1/stats/reset"},
+		{http.MethodGet, "/v1/videos/tasks/task_123"},
+	} {
+		secReq := httptest.NewRequest(ep.method, ep.path, nil)
+		secReq.Header.Set("Authorization", "Bearer "+guestKey)
+		secW := httptest.NewRecorder()
+		h.ServeHTTP(secW, secReq)
+		if secW.Code != http.StatusForbidden {
+			t.Fatalf("%s %s must return 403 for non-admin shared key, got %d: %s", ep.method, ep.path, secW.Code, secW.Body.String())
+		}
+	}
+
+	// 7. api_only=true 禁止共享密钥账号登录 Web 控制台
+	apiLoginReq := httptest.NewRequest(http.MethodPost, "/ui/auth/login", strings.NewReader(`{"username":"guest_share","password":"sharepass123"}`))
+	apiLoginW := httptest.NewRecorder()
+	h.ServeHTTP(apiLoginW, apiLoginReq)
+	if apiLoginW.Code != http.StatusUnauthorized {
+		t.Fatalf("api_only user login should return 401, got %d: %s", apiLoginW.Code, apiLoginW.Body.String())
+	}
+
+	// 8. 普通非 api_only 用户即使能登录 /console，/ui/data 也绝不得暴露管理员/共享账号信息、系统日志或未授权模型
+	_, err = mgr.CreateUser("web_viewer", "viewerpass123", usermgr.RoleUser)
+	if err != nil {
+		t.Fatalf("CreateUser web_viewer: %v", err)
+	}
+	falseVal := false
+	if err := mgr.SetUserPermissions("web_viewer", usermgr.ModelScopeFreeOnly, nil, &falseVal, &falseVal); err != nil {
+		t.Fatalf("SetUserPermissions web_viewer: %v", err)
+	}
+	viewerLoginReq := httptest.NewRequest(http.MethodPost, "/ui/auth/login", strings.NewReader(`{"username":"web_viewer","password":"viewerpass123"}`))
+	viewerLoginW := httptest.NewRecorder()
+	h.ServeHTTP(viewerLoginW, viewerLoginReq)
+	if viewerLoginW.Code != http.StatusOK {
+		t.Fatalf("web_viewer login failed: %d %s", viewerLoginW.Code, viewerLoginW.Body.String())
+	}
+	viewerCookie := viewerLoginW.Result().Cookies()[0]
+	uiReq := httptest.NewRequest(http.MethodGet, "/ui/data", nil)
+	uiReq.AddCookie(viewerCookie)
+	uiW := httptest.NewRecorder()
+	h.ServeHTTP(uiW, uiReq)
+	if uiW.Code != http.StatusOK {
+		t.Fatalf("/ui/data for web_viewer failed: %d", uiW.Code)
+	}
+	var uiResp struct {
+		Accounts []any            `json:"accounts"`
+		Models   []map[string]any `json:"models"`
+		Logs     []any            `json:"recentLogs"`
+	}
+	_ = json.Unmarshal(uiW.Body.Bytes(), &uiResp)
+	if len(uiResp.Accounts) != 0 {
+		t.Fatalf("non-admin /ui/data must not expose other/admin accounts, got %d", len(uiResp.Accounts))
+	}
+	if len(uiResp.Logs) != 0 {
+		t.Fatalf("non-admin /ui/data must not expose global recentLogs, got %d", len(uiResp.Logs))
+	}
+	for _, m := range uiResp.Models {
+		if id, _ := m["id"].(string); strings.Contains(id, "gpt-5.2") || strings.Contains(id, "claude-4.5") {
+			t.Fatalf("non-admin /ui/data leaked disallowed model %q", id)
+		}
 	}
 }

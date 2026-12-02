@@ -1230,12 +1230,15 @@ OPENAI_BASE_URL="http://127.0.0.1:7863/v1" OPENAI_API_KEY="wb2a-admin-secret" np
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-          <div class="sm:col-span-1">
+          <div class="sm:col-span-1 space-y-2">
             <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
               <input id="permAllowSharedPool" type="checkbox" checked class="w-4 h-4 rounded bg-slate-950 border-slate-700 text-amber-500 focus:ring-0" />
               <span>使用共享账号池</span>
             </label>
-            <p class="text-[10px] text-slate-500 mt-0.5">勾选后他人可直接共享你的系统账号池免费额度</p>
+            <label class="inline-flex items-center gap-2 text-xs text-emerald-300 cursor-pointer select-none">
+              <input id="permApiOnly" type="checkbox" checked class="w-4 h-4 rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-0" />
+              <span>纯 API（禁止登录控制台）</span>
+            </label>
           </div>
           <div id="permQuotaInputs" class="sm:col-span-2 grid grid-cols-2 gap-2">
             <div>
@@ -4744,6 +4747,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
               if (!isAdmin && u.allow_shared_pool) {
                 p += ' <span class="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">共享池</span>';
               }
+              if (!isAdmin && u.api_only) {
+                p += ' <span class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-600">纯API</span>';
+              }
               if (!isAdmin && ((u.daily_credit_limit || 0) > 0 || (u.rpm || 0) > 0)) {
                 p += '<div class="text-[10px] text-slate-400 font-mono mt-0.5">限额:' + (u.daily_credit_limit > 0 ? u.daily_credit_limit : '∞') + ' · RPM:' + (u.rpm > 0 ? u.rpm : '∞') + '</div>';
               }
@@ -5022,6 +5028,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       document.getElementById('permModelScope').value = 'free_only';
       document.getElementById('permAllowedModelsInput').value = '';
       document.getElementById('permAllowSharedPool').checked = true;
+      if (document.getElementById('permApiOnly')) document.getElementById('permApiOnly').checked = true;
       document.getElementById('permDailyLimit').value = '0';
       document.getElementById('permRPM').value = '20';
       document.getElementById('userPermResultBox').classList.add('hidden');
@@ -5044,6 +5051,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       document.getElementById('permModelScope').value = target.model_scope === 'free_only' ? 'free_only' : 'all';
       document.getElementById('permAllowedModelsInput').value = Array.isArray(target.allowed_models) ? target.allowed_models.join(', ') : '';
       document.getElementById('permAllowSharedPool').checked = !!target.allow_shared_pool;
+      if (document.getElementById('permApiOnly')) document.getElementById('permApiOnly').checked = !!target.api_only;
       document.getElementById('userPermResultBox').classList.add('hidden');
       document.getElementById('userPermError').classList.add('hidden');
       document.getElementById('btnSubmitUserPerm').innerText = '保存权限设置';
@@ -5064,6 +5072,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       const modelScope = document.getElementById('permModelScope')?.value || 'free_only';
       const allowedModels = parseAllowedModelsText(document.getElementById('permAllowedModelsInput')?.value);
       const allowSharedPool = !!document.getElementById('permAllowSharedPool')?.checked;
+      const apiOnly = !!document.getElementById('permApiOnly')?.checked;
       const errEl = document.getElementById('userPermError');
       const btn = document.getElementById('btnSubmitUserPerm');
 
@@ -5095,7 +5104,8 @@ eyJhbGciOi...----refresh_token_here'></textarea>
               rpm,
               model_scope: modelScope,
               allowed_models: allowedModels,
-              allow_shared_pool: allowSharedPool
+              allow_shared_pool: allowSharedPool,
+              api_only: apiOnly
             })
           });
           const data = await res.json();
@@ -5126,7 +5136,8 @@ eyJhbGciOi...----refresh_token_here'></textarea>
               username,
               model_scope: modelScope,
               allowed_models: allowedModels,
-              allow_shared_pool: allowSharedPool
+              allow_shared_pool: allowSharedPool,
+              api_only: apiOnly
             })
           });
           const data = await res.json();

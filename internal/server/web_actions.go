@@ -415,6 +415,14 @@ func (h *Handler) handleConfigAPIKey(w http.ResponseWriter, r *http.Request) {
 
 // handleInFlightData 实时在途流监控数据接口 (F-06)。
 func (h *Handler) handleInFlightData(w http.ResponseWriter, r *http.Request) {
+	user := h.getWebSessionUser(r)
+	if user != nil && user.Role != usermgr.RoleAdmin {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": 0,
+			"items": []any{},
+		})
+		return
+	}
 	items := h.inFlightTracker.Snapshot()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"count": len(items),
