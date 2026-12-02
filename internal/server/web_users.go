@@ -169,7 +169,7 @@ func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	normalizedScope := usermgr.NormalizeModelScope(req.ModelScope)
-	if req.Role == usermgr.RoleAdmin && normalizedScope == usermgr.ModelScopeFreeOnly {
+	if req.Role == usermgr.RoleAdmin && normalizedScope != usermgr.ModelScopeAll {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "管理员账号默认拥有全部模型权限，不能限制模型范围"})
 		return
 	}

@@ -388,4 +388,27 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 	if resetSelfW.Code != http.StatusForbidden {
 		t.Fatalf("non-admin /ui/user/apikey/reset should return 403, got %d: %s", resetSelfW.Code, resetSelfW.Body.String())
 	}
+
+	// 11. 验证 custom 自定义模型白名单模式：仅允许明确选定的模型（含自由选择的收费/免费模型），未选定的免费模型也不放行
+	if err := mgr.SetUserPermissions("guest_share", usermgr.ModelScopeCustom, []string{"cn:glm-5", "global:deepseek-v4.1-flash"}, &trueVal, nil); err != nil {
+		t.Fatalf("set custom scope failed: %v", err)
+	}
+	for _, allowCustom := range []string{"cn:glm-5", "global:deepseek-v4.1-flash"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"`+allowCustom+`","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+guestKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("custom scope should allow selected model %q, got %d: %s", allowCustom, w.Code, w.Body.String())
+		}
+	}
+	for _, denyCustom := range []string{"cn:hy4free", "auto-free", "cn:gpt-5.2"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"`+denyCustom+`","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+guestKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("custom scope must deny unselected model %q (even free), got %d: %s", denyCustom, w.Code, w.Body.String())
+		}
+	}
 }

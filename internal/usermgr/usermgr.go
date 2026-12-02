@@ -24,6 +24,7 @@ const (
 
 	ModelScopeAll      = "all"
 	ModelScopeFreeOnly = "free_only"
+	ModelScopeCustom   = "custom"
 )
 
 // User 用户数据模型。
@@ -45,9 +46,9 @@ type User struct {
 	rpmCount         int       `json:"-"`
 	rpmWindow        time.Time `json:"-"`
 
-	// 模型访问权限与共享池开关（用于分享免费额度给他人，仅允许免费模型与指定模型）
-	ModelScope      string   `json:"model_scope,omitempty"`       // "" / "all" = 不限模型；"free_only" = 仅免费模型与 allowed_models
-	AllowedModels   []string `json:"allowed_models,omitempty"`    // 管理员额外放行的指定模型列表（支持前缀或通配符 *）
+	// 模型访问权限与共享池开关（"" / "all" = 不限模型；"custom" = 仅允许 allowed_models；"free_only" = 仅免费模型与 allowed_models）
+	ModelScope      string   `json:"model_scope,omitempty"`       // "" / "all" | "custom" | "free_only"
+	AllowedModels   []string `json:"allowed_models,omitempty"`    // 管理员允许/放行的指定模型列表（支持前缀或通配符 *）
 	AllowSharedPool bool     `json:"allow_shared_pool,omitempty"` // 是否允许使用管理员/公共账号池执行请求
 	APIOnly         bool     `json:"api_only,omitempty"`          // 是否禁止登录 Web 控制台（纯 API 共享密钥模式）
 }
@@ -57,6 +58,8 @@ func NormalizeModelScope(scope string) string {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case ModelScopeFreeOnly, "free", "free_and_custom", "restricted":
 		return ModelScopeFreeOnly
+	case ModelScopeCustom, "whitelist", "allowlist", "selected":
+		return ModelScopeCustom
 	default:
 		return ModelScopeAll
 	}
@@ -95,8 +98,14 @@ func (u *User) EffectiveModelScope() string {
 	return NormalizeModelScope(u.ModelScope)
 }
 
-// IsModelRestricted 判断用户是否处于「仅限免费模型+指定模型」模式。
+// IsModelRestricted 判断用户是否处于受限模型权限模式（custom 自定义白名单或 free_only 仅免费+指定）。
 func (u *User) IsModelRestricted() bool {
+	s := u.EffectiveModelScope()
+	return s == ModelScopeFreeOnly || s == ModelScopeCustom
+}
+
+// IsFreeImplicitlyAllowed 判断用户是否默认无需列入 allowed_models 即可调用所有 0 积分免费模型。
+func (u *User) IsFreeImplicitlyAllowed() bool {
 	return u.EffectiveModelScope() == ModelScopeFreeOnly
 }
 
@@ -634,9 +643,12 @@ func (m *Manager) SetUserPermissions(username, modelScope string, allowedModels 
 		return errors.New("管理员账号不能设为纯 API 禁止登录模式")
 	}
 
-	if normalizedScope == ModelScopeFreeOnly {
+	switch normalizedScope {
+	case ModelScopeFreeOnly:
 		u.ModelScope = ModelScopeFreeOnly
-	} else {
+	case ModelScopeCustom:
+		u.ModelScope = ModelScopeCustom
+	default:
 		u.ModelScope = ""
 	}
 	u.AllowedModels = NormalizeAllowedModels(allowedModels)

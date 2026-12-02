@@ -347,12 +347,15 @@ func (h *Handler) isConcreteCandidateAllowedForUser(u *usermgr.User, candidate s
 	if clean == "" {
 		return false
 	}
-	realm, bare := resolveModel(clean)
-	if isDshVirtualModel(clean, bare) || isVideoModel(clean) || isVideoModel(bare) {
-		return matchesAllowedModelList(u.AllowedModels, clean)
-	}
 	if matchesAllowedModelList(u.AllowedModels, clean) {
 		return true
+	}
+	if !u.IsFreeImplicitlyAllowed() {
+		return false
+	}
+	realm, bare := resolveModel(clean)
+	if isDshVirtualModel(clean, bare) || isVideoModel(clean) || isVideoModel(bare) {
+		return false
 	}
 	return h.isConcreteModelFree(realm, bare, clean)
 }
@@ -367,18 +370,24 @@ func (h *Handler) isUserModelAllowed(u *usermgr.User, reqModel string) bool {
 		return false
 	}
 
-	// 1. 管理员显式放行的模型名 / 别名 / 通配符直接放行
+	// 1. 管理员显式放行的模型名 / 别名 / 通配符
 	if matchesAllowedModelList(u.AllowedModels, clean) {
+		if IsFreeRouteAlias(clean) {
+			return len(h.filterAllowedCandidates(u, clean, h.GetFreeModelCandidates())) > 0
+		}
 		return true
 	}
 
-	// 2. 自动免费模型池路由别名（至少存在一个受允许的具体免费候选时放行）
+	// 2. 自动免费模型池路由别名（仅 free_only 模式默认放行；custom 模式需显式入选）
 	if IsFreeRouteAlias(clean) {
+		if !u.IsFreeImplicitlyAllowed() {
+			return false
+		}
 		return len(h.filterAllowedCandidates(u, clean, h.GetFreeModelCandidates())) > 0
 	}
 
-	// 3. 混元免费模型别名
-	if len(h.ResolveHunyuanFreeCandidates(clean)) > 0 || isBuiltinZeroCreditModel(clean) {
+	// 3. 混元免费模型别名（仅 free_only 模式默认放行）
+	if u.IsFreeImplicitlyAllowed() && (len(h.ResolveHunyuanFreeCandidates(clean)) > 0 || (!h.isPaidModelOverride(clean) && isBuiltinZeroCreditModel(clean))) {
 		return true
 	}
 
@@ -388,7 +397,7 @@ func (h *Handler) isUserModelAllowed(u *usermgr.User, reqModel string) bool {
 		return false
 	}
 
-	// 5. 若为静态单模型别名或常规模型名，检查其本身及解析目标是否为免费模型或在白名单中
+	// 5. 若为静态单模型别名或常规模型名，检查其解析目标是否在白名单或（free_only 模式下）是否为免费模型
 	full := bare
 	if realm != "" {
 		full = realm + ":" + bare
@@ -396,7 +405,7 @@ func (h *Handler) isUserModelAllowed(u *usermgr.User, reqModel string) bool {
 	if full != "" && matchesAllowedModelList(u.AllowedModels, full) {
 		return true
 	}
-	if h.isConcreteModelFree(realm, bare, clean) {
+	if u.IsFreeImplicitlyAllowed() && h.isConcreteModelFree(realm, bare, clean) {
 		return true
 	}
 
@@ -435,9 +444,15 @@ func (h *Handler) filterAllowedCandidates(u *usermgr.User, origReqModel string, 
 			continue
 		}
 		allowed := h.isConcreteCandidateAllowedForUser(u, clean)
-		if !allowed && explicitlyAllowedOrigin && !IsFreeRouteAlias(origReqModel) {
-			// 若管理员明确放行了某个自定义别名/路由组，则允许执行该别名对应候选（但绝不放大 auto-free）
-			allowed = true
+		if !allowed && explicitlyAllowedOrigin {
+			if !IsFreeRouteAlias(origReqModel) {
+				allowed = true
+			} else {
+				r, b := resolveModel(clean)
+				if h.isConcreteModelFree(r, b, clean) {
+					allowed = true
+				}
+			}
 		}
 		if allowed {
 			seen[clean] = true
@@ -447,14 +462,25 @@ func (h *Handler) filterAllowedCandidates(u *usermgr.User, origReqModel string, 
 	return out
 }
 
-// normalizeModelForUser 规范化对话请求的默认模型：受限用户未传 model 或传 auto/default-model 且未被授予默认付费模型时，自动路由到 auto-free。
+// normalizeModelForUser 规范化对话请求的默认模型：受限用户未传 model 或传 auto/default-model 时按权限路由。
 func (h *Handler) normalizeModelForUser(u *usermgr.User, reqModel string) string {
 	clean := strings.TrimSpace(reqModel)
 	lower := strings.ToLower(clean)
 	if u != nil && u.IsModelRestricted() {
 		if lower == "" || lower == "auto" || lower == "default-model" {
-			if !h.isConcreteCandidateAllowedForUser(u, "deepseek-v4.1-flash") {
+			if h.isUserModelAllowed(u, clean) {
+				return clean
+			}
+			if h.isUserModelAllowed(u, "auto-free") {
 				return "auto-free"
+			}
+			if u.EffectiveModelScope() == usermgr.ModelScopeCustom && lower == "" {
+				for _, m := range u.AllowedModels {
+					trimmed := strings.TrimSpace(m)
+					if trimmed != "" && !strings.Contains(trimmed, "*") {
+						return trimmed
+					}
+				}
 			}
 		}
 	}
@@ -486,8 +512,10 @@ func (h *Handler) isModelEntryAllowedForUser(u *usermgr.User, entry map[string]a
 		return matchesAllowedModelList(u.AllowedModels, id)
 	}
 
-	if credits, _ := entry["credits"].(string); credits != "" && IsFreeCredits(credits) {
-		return true
+	if u.IsFreeImplicitlyAllowed() {
+		if credits, _ := entry["credits"].(string); credits != "" && IsFreeCredits(credits) {
+			return true
+		}
 	}
 	return h.isUserModelAllowed(u, id)
 }
