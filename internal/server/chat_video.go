@@ -229,12 +229,7 @@ func (h *Handler) chatVideoBridge(w http.ResponseWriter, r *http.Request, body [
 		},
 	}
 
-	reqOwner := ""
-	if u, ok := r.Context().Value(userContextKey).(*usermgr.User); ok && u != nil {
-		if u.Role != usermgr.RoleAdmin {
-			reqOwner = u.ID
-		}
-	}
+	reqOwner := effectiveVideoReqOwner(r)
 
 	clientIP := upstream.ExtractClientIP(r)
 	resp, acct, err := h.createVideoTaskWithRetry(r.Context(), model, upReq, clientIP, reqOwner)

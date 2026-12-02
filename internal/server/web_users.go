@@ -147,9 +147,14 @@ func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Role     string `json:"role"`
+		Username        string   `json:"username"`
+		Password        string   `json:"password"`
+		Role            string   `json:"role"`
+		DailyLimit      int64    `json:"daily_limit"`
+		RPM             int      `json:"rpm"`
+		ModelScope      string   `json:"model_scope"`
+		AllowedModels   []string `json:"allowed_models"`
+		AllowSharedPool *bool    `json:"allow_shared_pool"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求参数解析错误"})
@@ -162,6 +167,11 @@ func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "用户名和密码不能为空"})
 		return
 	}
+	normalizedScope := usermgr.NormalizeModelScope(req.ModelScope)
+	if req.Role == usermgr.RoleAdmin && normalizedScope == usermgr.ModelScopeFreeOnly {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "管理员账号默认拥有全部模型权限，不能限制模型范围"})
+		return
+	}
 
 	created, err := h.cfg.UserMgr.CreateUser(req.Username, req.Password, req.Role)
 	if err != nil {
@@ -169,15 +179,71 @@ func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if req.DailyLimit > 0 || req.RPM > 0 {
+		_ = h.cfg.UserMgr.SetUserQuota(created.Username, req.DailyLimit, req.RPM)
+	}
+	if req.ModelScope != "" || len(req.AllowedModels) > 0 || req.AllowSharedPool != nil {
+		if err := h.cfg.UserMgr.SetUserPermissions(created.Username, req.ModelScope, req.AllowedModels, req.AllowSharedPool); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+	}
+	if latest, ok := h.cfg.UserMgr.FindByUsername(created.Username); ok {
+		created = latest
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 		"user": map[string]any{
-			"id":         created.ID,
-			"username":   created.Username,
-			"role":       created.Role,
-			"api_key":    created.APIKey,
-			"created_at": created.CreatedAt,
+			"id":                 created.ID,
+			"username":           created.Username,
+			"role":               created.Role,
+			"api_key":            created.APIKey,
+			"model_scope":        created.EffectiveModelScope(),
+			"allowed_models":     created.AllowedModels,
+			"allow_shared_pool":  created.AllowSharedPool,
+			"daily_credit_limit": created.DailyCreditLimit,
+			"rpm":                created.RPM,
+			"created_at":         created.CreatedAt,
 		},
+	})
+}
+
+func (h *Handler) handleAdminSetUserPermissions(w http.ResponseWriter, r *http.Request) {
+	user := h.getWebSessionUser(r)
+	if user == nil || user.Role != usermgr.RoleAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "权限不足，仅管理员可配置模型权限"})
+		return
+	}
+	if h.cfg.UserMgr == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "用户系统未启用"})
+		return
+	}
+
+	var req struct {
+		Username        string   `json:"username"`
+		ModelScope      string   `json:"model_scope"`
+		AllowedModels   []string `json:"allowed_models"`
+		AllowSharedPool *bool    `json:"allow_shared_pool"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Username) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "参数错误：用户名必填"})
+		return
+	}
+
+	if err := h.cfg.UserMgr.SetUserPermissions(req.Username, req.ModelScope, req.AllowedModels, req.AllowSharedPool); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+
+	updated, _ := h.cfg.UserMgr.FindByUsername(req.Username)
+	if updated != nil {
+		updated.PasswordHash = ""
+		updated.Salt = ""
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"success": true,
+		"user":    updated,
 	})
 }
 

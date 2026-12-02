@@ -75,7 +75,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal(body, &peek)
 
-	realm, bareModel := h.resolveModelWithAliases(peek.Model)
+	reqUser := requestUser(r)
+	effectiveReqModel := h.normalizeModelForUser(reqUser, peek.Model)
+	if !h.isUserModelAllowed(reqUser, effectiveReqModel) {
+		writeOpenAIError(w, http.StatusForbidden, "model_not_allowed", modelAccessDeniedMessage(peek.Model))
+		return
+	}
+
+	realm, bareModel := h.resolveModelWithAliases(effectiveReqModel)
 	if bareModel == "auto" || bareModel == "default-model" || bareModel == "" {
 		bareModel = "deepseek-v4.1-flash"
 	}
@@ -103,14 +110,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	tried := map[string]bool{}
 	var lastErr error
 
-	// 获取当前请求用户（多租户/角色隔离）
-	reqOwner := ""
-	if u, ok := r.Context().Value(userContextKey).(*usermgr.User); ok && u != nil {
-		if u.Role != usermgr.RoleAdmin {
-			// 普通用户：带上 ID 和 Username 组合键，兼容凭证以 ID 或 Username 绑定的私有账号
-			reqOwner = u.ID + "|" + u.Username
-		}
-	}
+	// 获取当前请求用户（多租户/角色隔离；开启共享池的受限用户可共享公共池）
+	reqOwner := effectiveReqOwner(r)
 
 	// 会话粘性：从请求体提取会话键并解析绑定号（找不到/无效则 stickyUID 为空，走普通轮换）。
 	// 按模型解析：同一个会话可能换模型，绑定号若在当前模型上被 6004 限额（对其他模型
@@ -212,8 +213,13 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 解析模型候选列表（支持 auto-free 免费模型池、自定义故障转移路由组与单模型别名）
-	candidates := h.ResolveModelCandidates(peek.Model)
+	candidates := h.ResolveModelCandidates(effectiveReqModel)
+	candidates = h.filterAllowedCandidates(reqUser, effectiveReqModel, candidates)
 	if len(candidates) == 0 {
+		if reqUser != nil && reqUser.IsModelRestricted() {
+			writeOpenAIError(w, http.StatusForbidden, "model_not_allowed", modelAccessDeniedMessage(peek.Model))
+			return
+		}
 		candidates = []string{fullModel}
 	}
 
@@ -284,8 +290,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 若池中已有健康备用候选模型，且当前候选模型在所有允许域均已无任何健康账号，
 		// 跳过“全冷却兜底”试探并秒切至下一个健康候选模型。
-		hasBackupHealthy := h.hasHealthyCandidateAfter(candidates, candIdx, peek.Model, reqOwner)
-		if candIdx < len(candidates)-1 && hasBackupHealthy && h.cfg.Pool != nil && !h.hasHealthyForCandidate(candModel, peek.Model, reqOwner) {
+		hasBackupHealthy := h.hasHealthyCandidateAfter(candidates, candIdx, effectiveReqModel, reqOwner)
+		if candIdx < len(candidates)-1 && hasBackupHealthy && h.cfg.Pool != nil && !h.hasHealthyForCandidate(candModel, effectiveReqModel, reqOwner) {
 			log.Printf("INFO: [failover] model %s has no healthy accounts, fast switching to next candidate", candModel)
 			continue
 		}

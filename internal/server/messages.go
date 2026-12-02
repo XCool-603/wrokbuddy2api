@@ -41,9 +41,16 @@ func (h *Handler) messagesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reqUser := requestUser(r)
+	effectiveModel := h.normalizeModelForUser(reqUser, req.Model)
+	if !h.isUserModelAllowed(reqUser, effectiveModel) {
+		writeAnthropicError(w, http.StatusForbidden, "permission_error", modelAccessDeniedMessage(req.Model))
+		return
+	}
+
 	// 1. 将 Anthropic 协议转换为 OpenAI 标准 chat/completions 格式
 	openAIReq := map[string]any{
-		"model":  req.Model,
+		"model":  effectiveModel,
 		"stream": req.Stream,
 	}
 	if req.MaxTokens > 0 {

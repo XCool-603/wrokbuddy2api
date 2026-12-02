@@ -452,6 +452,7 @@ func (h *Handler) RegisterWebUI() {
 	h.mux.HandleFunc("POST /ui/user/apikey/reset", h.withWebAuth(h.handleUserAPIKeyReset))
 	h.mux.HandleFunc("GET /ui/admin/users", h.withWebAuth(h.handleAdminListUsers))
 	h.mux.HandleFunc("POST /ui/admin/user/quota", h.withWebAuth(h.handleAdminSetUserQuota))
+	h.mux.HandleFunc("POST /ui/admin/user/permissions", h.withWebAuth(h.handleAdminSetUserPermissions))
 	h.mux.HandleFunc("POST /ui/admin/user/toggle", h.withWebAuth(h.handleAdminToggleUser))
 	h.mux.HandleFunc("POST /ui/admin/user/role", h.withWebAuth(h.handleAdminSetUserRole))
 	h.mux.HandleFunc("POST /ui/admin/user/delete", h.withWebAuth(h.handleAdminDeleteUser))

@@ -39,9 +39,19 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 		strings.Contains(ua, "python") ||
 		strings.Contains(ua, "langchain") ||
 		r.URL.Query().Get("compat") == "bare"
+	data := h.modelList(includeBare)
+	if u := requestUser(r); u != nil && u.IsModelRestricted() {
+		filtered := make([]map[string]any, 0, len(data))
+		for _, entry := range data {
+			if h.isModelEntryAllowedForUser(u, entry) {
+				filtered = append(filtered, entry)
+			}
+		}
+		data = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   h.modelList(includeBare),
+		"data":   data,
 	})
 }
 

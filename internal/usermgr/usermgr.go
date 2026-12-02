@@ -21,6 +21,9 @@ import (
 const (
 	RoleAdmin = "admin"
 	RoleUser  = "user"
+
+	ModelScopeAll      = "all"
+	ModelScopeFreeOnly = "free_only"
 )
 
 // User 用户数据模型。
@@ -41,6 +44,74 @@ type User struct {
 	RPM              int       `json:"rpm"`                // 每分钟请求频次上限 (0 = 不限)
 	rpmCount         int       `json:"-"`
 	rpmWindow        time.Time `json:"-"`
+
+	// 模型访问权限与共享池开关（用于分享免费额度给他人，仅允许免费模型与指定模型）
+	ModelScope      string   `json:"model_scope,omitempty"`       // "" / "all" = 不限模型；"free_only" = 仅免费模型与 allowed_models
+	AllowedModels   []string `json:"allowed_models,omitempty"`    // 管理员额外放行的指定模型列表（支持前缀或通配符 *）
+	AllowSharedPool bool     `json:"allow_shared_pool,omitempty"` // 是否允许使用管理员/公共账号池执行请求
+}
+
+// NormalizeModelScope 规范化模型权限范围标识，默认返回 "all"。
+func NormalizeModelScope(scope string) string {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case ModelScopeFreeOnly, "free", "free_and_custom", "restricted":
+		return ModelScopeFreeOnly
+	default:
+		return ModelScopeAll
+	}
+}
+
+// NormalizeAllowedModels 清洗并去重管理员指定的额外放行模型列表。
+func NormalizeAllowedModels(models []string) []string {
+	if len(models) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(models))
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		clean := strings.TrimSpace(m)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// EffectiveModelScope 返回用户生效的模型访问范围（管理员始终为 "all"）。
+func (u *User) EffectiveModelScope() string {
+	if u == nil || u.Role == RoleAdmin {
+		return ModelScopeAll
+	}
+	return NormalizeModelScope(u.ModelScope)
+}
+
+// IsModelRestricted 判断用户是否处于「仅限免费模型+指定模型」模式。
+func (u *User) IsModelRestricted() bool {
+	return u.EffectiveModelScope() == ModelScopeFreeOnly
+}
+
+func cloneUser(u *User, sanitizeSecrets bool) *User {
+	if u == nil {
+		return nil
+	}
+	copied := *u
+	if len(u.AllowedModels) > 0 {
+		copied.AllowedModels = append([]string(nil), u.AllowedModels...)
+	}
+	if sanitizeSecrets {
+		copied.PasswordHash = ""
+		copied.Salt = ""
+	}
+	return &copied
 }
 
 // Manager 用户管理器。
@@ -157,8 +228,7 @@ func (m *Manager) Authenticate(username, password string) (*User, error) {
 		return nil, errors.New("用户不存在或密码错误")
 	}
 
-	copied := *u
-	return &copied, nil
+	return cloneUser(u, false), nil
 }
 
 // FindByAPIKey 根据 APIKey 查找用户。
@@ -175,8 +245,7 @@ func (m *Manager) FindByAPIKey(apiKey string) (*User, bool) {
 	if !ok || u.Disabled {
 		return nil, false
 	}
-	copied := *u
-	return &copied, true
+	return cloneUser(u, false), true
 }
 
 // FindByUsername 根据用户名查找用户。
@@ -188,8 +257,7 @@ func (m *Manager) FindByUsername(username string) (*User, bool) {
 	if !ok {
 		return nil, false
 	}
-	copied := *u
-	return &copied, true
+	return cloneUser(u, false), true
 }
 
 // Register 注册新普通用户。
@@ -232,8 +300,7 @@ func (m *Manager) Register(username, password string) (*User, error) {
 		log.Printf("WARN: [usermgr] 注册用户 %s 已在内存中成功创建，但持久化到 %s 异常: %v", username, m.filePath, err)
 	}
 
-	copied := *user
-	return &copied, nil
+	return cloneUser(user, false), nil
 }
 
 // CreateUser 由管理员直接创建新用户（不受 allowRegister 限制，可指定角色）。
@@ -275,8 +342,7 @@ func (m *Manager) CreateUser(username, password, role string) (*User, error) {
 		log.Printf("WARN: [usermgr] 新用户 %s 已在内存中成功创建生效，但落盘到 %s 异常: %v", username, m.filePath, err)
 	}
 
-	copied := *user
-	return &copied, nil
+	return cloneUser(user, false), nil
 }
 
 // ResetUserAPIKey 重置指定用户的 API Key。
@@ -424,11 +490,7 @@ func (m *Manager) ListUsers() []*User {
 
 	list := make([]*User, 0, len(m.users))
 	for _, u := range m.users {
-		copied := *u
-		// 脱敏处理，不传回密码 hash 和 salt
-		copied.PasswordHash = ""
-		copied.Salt = ""
-		list = append(list, &copied)
+		list = append(list, cloneUser(u, true))
 	}
 	return list
 }
@@ -547,6 +609,33 @@ func (m *Manager) SetUserQuota(username string, dailyLimit int64, rpm int) error
 	}
 	u.DailyCreditLimit = dailyLimit
 	u.RPM = rpm
+	return m.saveLocked()
+}
+
+// SetUserPermissions 管理员设置用户的模型访问范围、额外允许的指定模型及共享账号池权限。
+func (m *Manager) SetUserPermissions(username, modelScope string, allowedModels []string, allowSharedPool *bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	u, ok := m.users[strings.ToLower(strings.TrimSpace(username))]
+	if !ok {
+		return errors.New("用户不存在")
+	}
+
+	normalizedScope := NormalizeModelScope(modelScope)
+	if u.Role == RoleAdmin && normalizedScope != ModelScopeAll {
+		return errors.New("管理员账号默认拥有全部模型权限，不能限制模型范围")
+	}
+
+	if normalizedScope == ModelScopeFreeOnly {
+		u.ModelScope = ModelScopeFreeOnly
+	} else {
+		u.ModelScope = ""
+	}
+	u.AllowedModels = NormalizeAllowedModels(allowedModels)
+	if allowSharedPool != nil {
+		u.AllowSharedPool = *allowSharedPool
+	}
 	return m.saveLocked()
 }
 

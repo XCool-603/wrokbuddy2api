@@ -12,7 +12,6 @@ import (
 
 	"workbuddy2api/internal/auth"
 	"workbuddy2api/internal/upstream"
-	"workbuddy2api/internal/usermgr"
 )
 
 // ClientVideoGenRequest 客户端发来的通用视频生成请求。
@@ -145,6 +144,15 @@ func (h *Handler) videoGenerations(w http.ResponseWriter, r *http.Request) {
 
 	// 模型自适应与归一化（支持快手可灵 Kling/Keling 与 MiniMax-H3 海螺双视频方案）
 	model := normalizeVideoModel(req.Model, imgURL != "" || lastImgURL != "")
+	if reqUser := requestUser(r); reqUser != nil && reqUser.IsModelRestricted() {
+		allowed := (strings.TrimSpace(req.Model) != "" && h.isUserModelAllowed(reqUser, req.Model)) ||
+			h.isUserModelAllowed(reqUser, "cn:"+model) ||
+			h.isUserModelAllowed(reqUser, model)
+		if !allowed {
+			writeOpenAIError(w, http.StatusForbidden, "model_not_allowed", modelAccessDeniedMessage(req.Model))
+			return
+		}
+	}
 	isMiniMax := strings.Contains(model, "minimax")
 
 	// 校验提示词
@@ -231,12 +239,7 @@ func (h *Handler) videoGenerations(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	reqOwner := ""
-	if u, ok := r.Context().Value(userContextKey).(*usermgr.User); ok && u != nil {
-		if u.Role != usermgr.RoleAdmin {
-			reqOwner = u.ID
-		}
-	}
+	reqOwner := effectiveVideoReqOwner(r)
 
 	clientIP := upstream.ExtractClientIP(r)
 	resp, acct, err := h.createVideoTaskWithRetry(r.Context(), model, upReq, clientIP, reqOwner)

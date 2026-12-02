@@ -148,8 +148,12 @@ func (h *Handler) GetFreeModelCandidates() []string {
 		}
 	}
 
-	// 3. 兜底内置基础免费模型（官方长期 0 算力或轻量级高速模型）
+	// 3. 兜底内置基础免费模型（优先真实 0 算力混元模型，其后才是通用轻量模型）
 	builtinDefaults := []string{
+		"global:hy4free",
+		"cn:hy4free",
+		"global:hy3",
+		"cn:hy3",
 		"deepseek-v4.1-flash",
 		"global:deepseek-v4.1-flash",
 		"cn:deepseek-v4.1-flash",

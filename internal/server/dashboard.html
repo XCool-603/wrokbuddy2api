@@ -1093,6 +1093,10 @@ OPENAI_BASE_URL="http://127.0.0.1:7863/v1" OPENAI_API_KEY="wb2a-admin-secret" np
             <div class="relative">
               <input id="userSearchInput" type="text" oninput="filterAdminUsers()" placeholder="搜索用户名 / UID / Key..." class="bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-indigo-500 w-48 sm:w-56" />
             </div>
+            <button onclick="openShareFreeModal()" class="px-3.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm" title="一键生成仅限免费模型 + 指定模型的共享 Key">
+              <span>🎁</span>
+              <span>分享免费额度</span>
+            </button>
             <button onclick="toggleCreateUserForm()" class="px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
               <span>添加用户</span>
@@ -1130,6 +1134,25 @@ OPENAI_BASE_URL="http://127.0.0.1:7863/v1" OPENAI_API_KEY="wb2a-admin-secret" np
               </select>
             </div>
           </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            <div>
+              <label class="block text-[11px] text-slate-300 font-medium mb-1">模型权限范围</label>
+              <select id="newAdminModelScope" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 cursor-pointer">
+                <option value="free_only" selected>仅免费模型 + 设定模型 (分享推荐)</option>
+                <option value="all">不限模型 (全部可用)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-300 font-medium mb-1">额外允许的指定模型 (逗号分隔)</label>
+              <input id="newAdminAllowedModels" type="text" placeholder="如: deepseek-v4.1-flash, cn:glm-5" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div class="flex items-end pb-1">
+              <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                <input id="newAdminAllowSharedPool" type="checkbox" checked class="w-4 h-4 rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-0" />
+                <span>允许使用系统共享账号池</span>
+              </label>
+            </div>
+          </div>
           <div id="createUserErrorMsg" class="text-xs text-rose-400 font-mono hidden"></div>
           <div class="flex justify-end gap-2 pt-1">
             <button onclick="toggleCreateUserForm()" class="px-3 py-1 text-xs text-slate-400 hover:text-white transition">取消</button>
@@ -1147,6 +1170,7 @@ OPENAI_BASE_URL="http://127.0.0.1:7863/v1" OPENAI_API_KEY="wb2a-admin-secret" np
                 <th class="px-4 py-3 font-semibold">用户标识</th>
                 <th class="px-4 py-3 font-semibold">用户名</th>
                 <th class="px-4 py-3 font-semibold">角色</th>
+                <th class="px-4 py-3 font-semibold">模型权限 / 配额</th>
                 <th class="px-4 py-3 font-semibold">专属 API Key</th>
                 <th class="px-4 py-3 font-semibold">名下账号</th>
                 <th class="px-4 py-3 font-semibold">状态</th>
@@ -1156,7 +1180,7 @@ OPENAI_BASE_URL="http://127.0.0.1:7863/v1" OPENAI_API_KEY="wb2a-admin-secret" np
             </thead>
             <tbody id="adminUsersTableBody" class="divide-y divide-slate-800/60 font-mono">
               <tr>
-                <td colspan="8" class="py-8 text-center text-slate-500 font-sans">正在加载用户列表...</td>
+                <td colspan="9" class="py-8 text-center text-slate-500 font-sans">正在加载用户列表...</td>
               </tr>
             </tbody>
           </table>
@@ -1164,6 +1188,84 @@ OPENAI_BASE_URL="http://127.0.0.1:7863/v1" OPENAI_API_KEY="wb2a-admin-secret" np
       </section>
     </div>
   </main>
+
+  <!-- Share Free Quota / User Model Permissions Modal -->
+  <div id="userPermModal" onclick="if(event.target===this) closeUserPermModal()" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden z-50">
+    <div class="glass-panel border border-slate-700/80 rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto custom-scroll">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <h3 id="userPermModalTitle" class="text-base font-bold text-white flex items-center gap-2">
+          <span>🎁 分享免费额度 Key</span>
+        </h3>
+        <button onclick="closeUserPermModal()" class="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition">✕</button>
+      </div>
+
+      <div id="userPermShareFields" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-[11px] text-slate-300 font-medium mb-1">分享对象 / 用户名 (3-32 字符)</label>
+          <input id="permUsername" type="text" placeholder="如: friend_alice" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label class="block text-[11px] text-slate-300 font-medium mb-1">初始登录密码 (至少 6 位，可自动生成)</label>
+          <input id="permPassword" type="text" placeholder="自动生成随机密码" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500" />
+        </div>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-[11px] text-slate-300 font-medium mb-1">模型访问权限</label>
+          <select id="permModelScope" onchange="onPermScopeChange()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500 cursor-pointer">
+            <option value="free_only">仅允许免费模型 (x0.00 / auto-free / 混元免费) + 下方设定模型</option>
+            <option value="all">不限模型 (允许调用系统全部模型)</option>
+          </select>
+        </div>
+
+        <div id="permAllowedModelsSection" class="space-y-2 p-3 bg-slate-900/70 border border-slate-800 rounded-xl">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold text-amber-300">额外放行的指定模型（除了免费模型外额外允许的模型）</span>
+            <span class="text-[10px] text-slate-400">支持逗号分隔或 * 通配符</span>
+          </div>
+          <textarea id="permAllowedModelsInput" rows="2" placeholder="可选，留空表示只允许 0 积分免费模型；例如: deepseek-v4.1-flash, cn:glm-5, gemini-*" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-amber-500"></textarea>
+          <div class="text-[10px] text-slate-400">点击快速添加/移除常用模型：</div>
+          <div id="permModelChips" class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto custom-scroll pt-0.5"></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+          <div class="sm:col-span-1">
+            <label class="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+              <input id="permAllowSharedPool" type="checkbox" checked class="w-4 h-4 rounded bg-slate-950 border-slate-700 text-amber-500 focus:ring-0" />
+              <span>使用共享账号池</span>
+            </label>
+            <p class="text-[10px] text-slate-500 mt-0.5">勾选后他人可直接共享你的系统账号池免费额度</p>
+          </div>
+          <div id="permQuotaInputs" class="sm:col-span-2 grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] text-slate-300 font-medium mb-1">每日积分上限 (0=不限)</label>
+              <input id="permDailyLimit" type="number" min="0" value="0" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-amber-500" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-300 font-medium mb-1">RPM 限频 (0=不限)</label>
+              <input id="permRPM" type="number" min="0" value="20" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-amber-500" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="userPermResultBox" class="hidden p-3.5 bg-emerald-950/40 border border-emerald-500/40 rounded-2xl space-y-2 text-xs">
+        <div class="font-bold text-emerald-300 flex items-center justify-between">
+          <span>✅ 共享免费额度 Key 已生成！</span>
+          <button onclick="copyShareBundle()" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-semibold">📋 一键复制分享信息</button>
+        </div>
+        <pre id="userPermShareSummary" class="text-[11px] font-mono text-slate-200 whitespace-pre-wrap break-all bg-slate-950/80 p-2.5 rounded-xl border border-slate-800"></pre>
+      </div>
+
+      <div id="userPermError" class="hidden text-xs text-rose-400 font-mono"></div>
+
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+        <button onclick="closeUserPermModal()" class="px-4 py-1.5 text-xs text-slate-400 hover:text-white transition">关闭</button>
+        <button id="btnSubmitUserPerm" onclick="submitUserPermModal()" class="px-5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-bold rounded-xl shadow transition">生成共享 Key</button>
+      </div>
+    </div>
+  </div>
 
   <!-- OAuth Modal -->
   <div id="oauthModal" onclick="if(event.target===this) closeOAuthModal()" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden z-50">
@@ -4530,13 +4632,13 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     async function loadAdminUsers() {
       const tbody = document.getElementById('adminUsersTableBody');
       if (tbody) {
-        tbody.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-500 font-sans">正在加载用户数据...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="py-6 text-center text-slate-500 font-sans">正在加载用户数据...</td></tr>';
       }
       try {
         const res = await fetch('/ui/admin/users');
         const data = await res.json();
         if (!res.ok) {
-          if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-rose-400 font-sans">${escapeHtml(data.error || '无权加载')}</td></tr>`;
+          if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="py-6 text-center text-rose-400 font-sans">${escapeHtml(data.error || '无权加载')}</td></tr>`;
           return;
         }
 
@@ -4564,7 +4666,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
 
         filterAdminUsers();
       } catch (err) {
-        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-rose-400 font-sans">网络错误: ${escapeHtml(err)}</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="py-6 text-center text-rose-400 font-sans">网络错误: ${escapeHtml(err)}</td></tr>`;
       }
     }
 
@@ -4597,7 +4699,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       if (!tbody) return;
 
       if (!users || !users.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-slate-500 font-sans">暂无匹配的用户记录</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-500 font-sans">暂无匹配的用户记录</td></tr>';
         return;
       }
 
@@ -4627,13 +4729,33 @@ eyJhbGciOi...----refresh_token_here'></textarea>
               ${escapeHtml(u.username)}
             </td>
             <td class="px-4 py-3">${roleBadge}</td>
+            <td class="px-4 py-3 font-sans">${(() => {
+              const allowedList = Array.isArray(u.allowed_models) ? u.allowed_models : [];
+              let p = '';
+              if (isAdmin) {
+                p = '<span class="px-2 py-0.5 rounded text-[10px] bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">全部模型</span>';
+              } else if (u.model_scope === 'free_only') {
+                const extraLabel = allowedList.length > 0 ? ' + ' + allowedList.length + '指定' : '';
+                const titleAttr = allowedList.length > 0 ? ' title="额外允许: ' + escapeHtml(allowedList.join(', ')) + '"' : '';
+                p = '<span' + titleAttr + ' class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">仅免费' + extraLabel + '</span>';
+              } else {
+                p = '<span class="px-2 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30">不限模型</span>';
+              }
+              if (!isAdmin && u.allow_shared_pool) {
+                p += ' <span class="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">共享池</span>';
+              }
+              if (!isAdmin && ((u.daily_credit_limit || 0) > 0 || (u.rpm || 0) > 0)) {
+                p += '<div class="text-[10px] text-slate-400 font-mono mt-0.5">限额:' + (u.daily_credit_limit > 0 ? u.daily_credit_limit : '∞') + ' · RPM:' + (u.rpm > 0 ? u.rpm : '∞') + '</div>';
+              }
+              return p;
+            })()}</td>
             <td class="px-4 py-3">
               <div class="flex items-center gap-1.5 font-mono text-[11px] text-indigo-300">
                 <span class="truncate max-w-[130px] sm:max-w-[180px]" title="${escapeHtml(u.api_key)}">${escapeHtml(u.api_key)}</span>
                 <button onclick="copyToClipboard('${escapeHtml(u.api_key)}', '已复制该用户的专属 API Key')" class="p-1 hover:text-white bg-slate-800 hover:bg-slate-700 rounded transition text-[10px]" title="一键复制 Key">📋</button>
               </div>
             </td>
-            <td class="px-4 py-3">${acctCount}</td>
+            <td class="px-4 py-3">${(!isAdmin && u.allow_shared_pool) ? '<span class="text-cyan-400 font-sans text-xs">共享账号池</span>' : acctCount}</td>
             <td class="px-4 py-3">${statusBadge}</td>
             <td class="px-4 py-3 text-slate-400 text-[11px] font-sans">${escapeHtml(created)}</td>
             <td class="px-4 py-3 text-right space-x-1.5 font-sans">
@@ -4647,6 +4769,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
                 配额
               </button>
               ${!isAdmin ? `
+                <button onclick="openUserPermModal('${escapeHtml(u.username)}')" class="text-xs text-emerald-400 hover:text-emerald-300 hover:underline" title="配置允许调用的模型范围与共享池权限">
+                  权限
+                </button>
                 <button onclick="toggleUserDisabled('${escapeHtml(u.username)}', ${!u.disabled})" class="text-xs ${u.disabled ? 'text-emerald-400 hover:text-emerald-300' : 'text-amber-400 hover:text-amber-300'} hover:underline">
                   ${u.disabled ? '启用' : '禁用'}
                 </button>
@@ -4816,6 +4941,211 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       }
     }
 
+    function parseAllowedModelsText(raw) {
+      return String(raw || '')
+        .split(/[\n,，]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
+    let userPermModalMode = 'share';
+    let lastGeneratedShareText = '';
+
+    function closeUserPermModal() {
+      const modal = document.getElementById('userPermModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function onPermScopeChange() {
+      const scope = document.getElementById('permModelScope')?.value || 'free_only';
+      const sec = document.getElementById('permAllowedModelsSection');
+      if (sec) sec.classList.toggle('hidden', scope === 'all');
+    }
+
+    function renderPermModelChips() {
+      const container = document.getElementById('permModelChips');
+      if (!container) return;
+      const selected = new Set(parseAllowedModelsText(document.getElementById('permAllowedModelsInput')?.value).map(s => s.toLowerCase()));
+      const candidates = [];
+      const seen = new Set();
+      const pushId = (id, tag) => {
+        if (!id || seen.has(id.toLowerCase())) return;
+        seen.add(id.toLowerCase());
+        candidates.push({ id, tag });
+      };
+
+      const models = Array.isArray(window.cachedModels) ? window.cachedModels : [];
+      for (const m of models) {
+        const id = String(m.id || '').trim();
+        if (!id || id === 'auto-free' || id === 'free') continue;
+        const cr = String(m.credits || '').trim();
+        if (cr === 'x0.00' || cr === '0' || cr === 'free') continue;
+        pushId(id, cr);
+      }
+      if (candidates.length === 0) {
+        ['deepseek-v4.1-flash', 'global:deepseek-v4.1-flash', 'cn:glm-5', 'global:claude-4.5-sonnet', 'global:gpt-5.2'].forEach(id => pushId(id, ''));
+      }
+
+      container.innerHTML = candidates.slice(0, 36).map(item => {
+        const active = selected.has(item.id.toLowerCase());
+        const cls = active
+          ? 'bg-amber-500/25 text-amber-200 border-amber-400/60'
+          : 'bg-slate-950/80 text-slate-300 border-slate-700 hover:border-slate-500';
+        const suffix = item.tag ? ` <span class="opacity-60">${escapeHtml(item.tag)}</span>` : '';
+        return `<button type="button" onclick="togglePermChip('${escapeHtml(item.id)}')" class="px-2 py-0.5 rounded-lg border text-[11px] font-mono transition ${cls}">${active ? '✓ ' : '+ '}${escapeHtml(item.id)}${suffix}</button>`;
+      }).join('');
+    }
+
+    function togglePermChip(modelId) {
+      const input = document.getElementById('permAllowedModelsInput');
+      if (!input) return;
+      const list = parseAllowedModelsText(input.value);
+      const idx = list.findIndex(x => x.toLowerCase() === modelId.toLowerCase());
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        list.push(modelId);
+      }
+      input.value = list.join(', ');
+      renderPermModelChips();
+    }
+
+    function openShareFreeModal() {
+      userPermModalMode = 'share';
+      lastGeneratedShareText = '';
+      document.getElementById('userPermModalTitle').innerHTML = '<span>🎁 分享免费额度 Key（仅免费模型 + 设定模型）</span>';
+      document.getElementById('userPermShareFields').classList.remove('hidden');
+      document.getElementById('permQuotaInputs').classList.remove('hidden');
+      document.getElementById('permUsername').disabled = false;
+      document.getElementById('permUsername').value = 'share_' + Math.random().toString(36).slice(2, 7);
+      document.getElementById('permPassword').value = 'wb_' + Math.random().toString(36).slice(2, 10);
+      document.getElementById('permModelScope').value = 'free_only';
+      document.getElementById('permAllowedModelsInput').value = '';
+      document.getElementById('permAllowSharedPool').checked = true;
+      document.getElementById('permDailyLimit').value = '0';
+      document.getElementById('permRPM').value = '20';
+      document.getElementById('userPermResultBox').classList.add('hidden');
+      document.getElementById('userPermError').classList.add('hidden');
+      document.getElementById('btnSubmitUserPerm').innerText = '生成共享 Key';
+      onPermScopeChange();
+      renderPermModelChips();
+      document.getElementById('userPermModal').classList.remove('hidden');
+    }
+
+    function openUserPermModal(username) {
+      const target = (rawAdminUsers || []).find(u => u.username === username);
+      if (!target) return;
+      userPermModalMode = 'edit';
+      lastGeneratedShareText = '';
+      document.getElementById('userPermModalTitle').innerHTML = `<span>🛡️ 编辑模型权限：${escapeHtml(username)}</span>`;
+      document.getElementById('userPermShareFields').classList.add('hidden');
+      document.getElementById('permQuotaInputs').classList.add('hidden');
+      document.getElementById('permUsername').value = username;
+      document.getElementById('permModelScope').value = target.model_scope === 'free_only' ? 'free_only' : 'all';
+      document.getElementById('permAllowedModelsInput').value = Array.isArray(target.allowed_models) ? target.allowed_models.join(', ') : '';
+      document.getElementById('permAllowSharedPool').checked = !!target.allow_shared_pool;
+      document.getElementById('userPermResultBox').classList.add('hidden');
+      document.getElementById('userPermError').classList.add('hidden');
+      document.getElementById('btnSubmitUserPerm').innerText = '保存权限设置';
+      onPermScopeChange();
+      renderPermModelChips();
+      document.getElementById('userPermModal').classList.remove('hidden');
+    }
+
+    function copyShareBundle() {
+      if (lastGeneratedShareText) {
+        copyToClipboard(lastGeneratedShareText, '已复制完整分享配置（含接口地址、API Key 与允许模型）');
+      }
+    }
+
+    async function submitUserPermModal() {
+      const username = (document.getElementById('permUsername')?.value || '').trim();
+      const password = (document.getElementById('permPassword')?.value || '').trim();
+      const modelScope = document.getElementById('permModelScope')?.value || 'free_only';
+      const allowedModels = parseAllowedModelsText(document.getElementById('permAllowedModelsInput')?.value);
+      const allowSharedPool = !!document.getElementById('permAllowSharedPool')?.checked;
+      const errEl = document.getElementById('userPermError');
+      const btn = document.getElementById('btnSubmitUserPerm');
+
+      errEl.classList.add('hidden');
+      if (!username || username.length < 3) {
+        errEl.innerText = '用户名长度须在 3-32 位之间';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      try {
+        if (userPermModalMode === 'share') {
+          if (password.length < 6) {
+            errEl.innerText = '初始密码至少 6 位';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          const dailyLimit = parseInt(document.getElementById('permDailyLimit')?.value) || 0;
+          const rpm = parseInt(document.getElementById('permRPM')?.value) || 0;
+          const res = await fetch('/ui/admin/user/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username,
+              password,
+              role: 'user',
+              daily_limit: dailyLimit,
+              rpm,
+              model_scope: modelScope,
+              allowed_models: allowedModels,
+              allow_shared_pool: allowSharedPool
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            errEl.innerText = data.error || '创建失败';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          const baseUrl = window.location.origin + '/v1';
+          const allowedDesc = modelScope === 'free_only'
+            ? ('仅 0 积分免费模型 (auto-free / hy4free / hy3)' + (allowedModels.length ? ' + 指定模型: ' + allowedModels.join(', ') : ''))
+            : '不限模型';
+          lastGeneratedShareText = [
+            `Base URL: ${baseUrl}`,
+            `API Key: ${data.user.api_key}`,
+            `允许模型: ${allowedDesc}`,
+            `共享账号池: ${allowSharedPool ? '是' : '否'}`,
+            `每日积分上限: ${dailyLimit || '不限'} | RPM: ${rpm || '不限'}`
+          ].join('\n');
+          document.getElementById('userPermShareSummary').innerText = lastGeneratedShareText;
+          document.getElementById('userPermResultBox').classList.remove('hidden');
+          loadAdminUsers();
+        } else {
+          const res = await fetch('/ui/admin/user/permissions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              username,
+              model_scope: modelScope,
+              allowed_models: allowedModels,
+              allow_shared_pool: allowSharedPool
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            errEl.innerText = data.error || '保存权限失败';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          closeUserPermModal();
+          loadAdminUsers();
+        }
+      } catch (e) {
+        errEl.innerText = '网络请求异常: ' + e;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     function toggleCreateUserForm() {
       const form = document.getElementById('adminCreateUserForm');
       if (!form) return;
@@ -4825,6 +5155,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
         document.getElementById('newAdminUname').value = '';
         document.getElementById('newAdminPass').value = '';
         document.getElementById('newAdminRole').value = 'user';
+        if (document.getElementById('newAdminModelScope')) document.getElementById('newAdminModelScope').value = 'free_only';
+        if (document.getElementById('newAdminAllowedModels')) document.getElementById('newAdminAllowedModels').value = '';
+        if (document.getElementById('newAdminAllowSharedPool')) document.getElementById('newAdminAllowSharedPool').checked = true;
         const errEl = document.getElementById('createUserErrorMsg');
         if (errEl) errEl.classList.add('hidden');
         setTimeout(() => document.getElementById('newAdminUname').focus(), 50);
@@ -4863,7 +5196,12 @@ eyJhbGciOi...----refresh_token_here'></textarea>
         const res = await fetch('/ui/admin/user/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: uname, password: pass, role: role })
+          body: JSON.stringify((() => {
+            const _scope = role === 'admin' ? 'all' : (document.getElementById('newAdminModelScope')?.value || 'free_only');
+            const _allowed = role === 'admin' ? [] : parseAllowedModelsText(document.getElementById('newAdminAllowedModels')?.value);
+            const _shared = role === 'admin' ? true : !!(document.getElementById('newAdminAllowSharedPool')?.checked);
+            return { username: uname, password: pass, role: role, model_scope: _scope, allowed_models: _allowed, allow_shared_pool: _shared };
+          })())
         });
         const data = await res.json();
         if (res.ok && data.success) {
