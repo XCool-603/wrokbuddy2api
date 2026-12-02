@@ -1317,6 +1317,9 @@ func (h *Handler) handleObservedUsageCost(
 			h.cfg.UserMgr.DeductDailyCredit(u.APIKey, cost)
 		}
 	}
+	if hasCredit && credit > 0 && (!hasQuota || quota.Percent < 100) {
+		h.markObservedPaidModel(realm, bareModel, reqModel, credit)
+	}
 	if h.cfg.Pool == nil || !h.isFreeTierModel(realm, bareModel, reqModel) {
 		return
 	}

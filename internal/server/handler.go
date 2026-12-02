@@ -136,7 +136,7 @@ const wafCooldownBase = 60 * time.Second
 const ServiceName = "workbuddy2api"
 
 // CurrentVersion 当前发布版本
-const CurrentVersion = "v1.2.59"
+const CurrentVersion = "v1.2.60"
 
 // dumpReqMinBytes WB2A_DUMP_REQ 调试落盘的"大请求"固定阈值（4MB）。
 const dumpReqMinBytes = 4 << 20
@@ -155,9 +155,11 @@ type Handler struct {
 	inFlightTracker *InFlightTracker
 	alertMgr        *AlertManager
 	modelBreaker    *ModelCircuitBreaker
-	ipWL            IPWhitelistConfig
-	ipPrefixes      []netip.Prefix
-	runtimeIPs      []string
+	ipWL               IPWhitelistConfig
+	ipPrefixes         []netip.Prefix
+	runtimeIPs         []string
+	paidMu             sync.RWMutex
+	observedPaidModels map[string]bool
 }
 
 func (h *Handler) getAuthDir() string {
@@ -215,12 +217,14 @@ func NewHandler(cfg Config) *Handler {
 		cfg.Pool = pool.New("")
 	}
 	h := &Handler{
-		cfg:             cfg,
-		mux:             http.NewServeMux(),
-		inFlightTracker: NewInFlightTracker(),
-		alertMgr:        cfg.AlertMgr,
-		modelBreaker:    NewModelCircuitBreaker(),
+		cfg:                cfg,
+		mux:                http.NewServeMux(),
+		inFlightTracker:    NewInFlightTracker(),
+		alertMgr:           cfg.AlertMgr,
+		modelBreaker:       NewModelCircuitBreaker(),
+		observedPaidModels: make(map[string]bool),
 	}
+	h.loadObservedPaidModels()
 	h.initIPWhitelist(cfg)
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("POST /v1/messages", h.withAuth(h.messagesHandler))

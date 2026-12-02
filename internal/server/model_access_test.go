@@ -89,7 +89,8 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 	dynamicModelsCache.ids = []upstream.ModelInfo{
 		{ID: "hy4free", Name: "Hunyuan 4 Free", Credits: "x0.00"},
 		{ID: "hy3", Name: "Hunyuan 3", Credits: "x0.00"},
-		{ID: "deepseek-v4.1-flash", Name: "DeepSeek Flash", Credits: "x0.11"},
+		{ID: "deepseek-v4.1-flash", Name: "DeepSeek Flash", Credits: "x0.00"}, // 模拟上游陈旧误标为 x0.00
+		{ID: "sneaky-paid", Name: "Sneaky Paid", Credits: "x0.00"},          // 模拟后续实测扣费的新调价模型
 		{ID: "glm-5", Name: "GLM-5", Credits: "x0.25"},
 		{ID: "claude-4.5-sonnet", Name: "Claude 4.5 Sonnet", Credits: "x1.00"},
 		{ID: "gpt-5.2", Name: "GPT 5.2", Credits: "x1.00"},
@@ -343,5 +344,35 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		if id, _ := m["id"].(string); strings.Contains(id, "gpt-5.2") || strings.Contains(id, "claude-4.5") {
 			t.Fatalf("non-admin /ui/data leaked disallowed model %q", id)
 		}
+	}
+
+	// 9. 运行时实测扣费自动降级：cn:sneaky-paid 上游虽标 x0.00，一旦未触发免费额度上限即扣费 (credit>0)，自动降级并拒绝受限用户
+	h.handleObservedUsageCost(
+		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil),
+		acctCN,
+		"cn",
+		"sneaky-paid",
+		"cn:sneaky-paid",
+		0.15,
+		true,
+		100,
+		QuotaObservation{},
+		false,
+		"",
+		nil,
+	)
+	if !h.isPaidModelOverride("cn:sneaky-paid") {
+		t.Fatalf("expected cn:sneaky-paid to be marked as observed paid model")
+	}
+	trueVal := true
+	if err := mgr.SetUserPermissions("guest_share", usermgr.ModelScopeFreeOnly, nil, &trueVal, nil); err != nil {
+		t.Fatalf("reset guest_share perms: %v", err)
+	}
+	sneakyReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"cn:sneaky-paid","messages":[{"role":"user","content":"hi"}]}`))
+	sneakyReq.Header.Set("Authorization", "Bearer "+guestKey)
+	sneakyW := httptest.NewRecorder()
+	h.ServeHTTP(sneakyW, sneakyReq)
+	if sneakyW.Code != http.StatusForbidden {
+		t.Fatalf("demoted sneaky-paid model should return 403 for free_only user, got %d: %s", sneakyW.Code, sneakyW.Body.String())
 	}
 }

@@ -116,22 +116,34 @@ func (h *Handler) GetFreeModelCandidates() []string {
 
 	// 1. 优先读取显式配置的免费模型列表
 	if h != nil && len(h.cfg.FreeModels) > 0 {
-		poolList = append(poolList, h.cfg.FreeModels...)
+		for _, m := range h.cfg.FreeModels {
+			if !h.isPaidModelOverride(m) {
+				poolList = append(poolList, m)
+			}
+		}
 	}
 	if h != nil && h.cfg.ModelRoutes != nil {
 		if configured, ok := h.cfg.ModelRoutes["auto-free"]; ok && len(configured) > 0 {
-			poolList = append(poolList, configured...)
+			for _, m := range configured {
+				if !h.isPaidModelOverride(m) {
+					poolList = append(poolList, m)
+				}
+			}
 		}
 		if configured, ok := h.cfg.ModelRoutes["free"]; ok && len(configured) > 0 {
-			poolList = append(poolList, configured...)
+			for _, m := range configured {
+				if !h.isPaidModelOverride(m) {
+					poolList = append(poolList, m)
+				}
+			}
 		}
 	}
 
-	// 2. 从动态拉取的上游模型中，自动提取所有 0 算力免费模型
+	// 2. 从动态拉取的上游模型中，自动提取所有真实 0 算力免费模型（自动剔除已知或实测扣费的模型）
 	if h != nil {
 		dynamicCN := h.fetchDynamicModels()
 		for _, mi := range dynamicCN {
-			if IsFreeCredits(mi.Credits) {
+			if IsFreeCredits(mi.Credits) && !h.isPaidModelOverride("cn:"+mi.ID) && !h.isPaidModelOverride(mi.ID) {
 				poolList = append(poolList, "cn:"+mi.ID, mi.ID)
 			}
 		}
@@ -140,7 +152,7 @@ func (h *Handler) GetFreeModelCandidates() []string {
 			if globalAccount != nil {
 				globalInfos := h.cfg.Upstream.FetchGlobalModelInfos(globalAccount)
 				for _, mi := range globalInfos {
-					if IsFreeCredits(mi.Credits) {
+					if IsFreeCredits(mi.Credits) && !h.isPaidModelOverride("global:"+mi.ID) && !h.isPaidModelOverride(mi.ID) {
 						poolList = append(poolList, "global:"+mi.ID, mi.ID)
 					}
 				}
@@ -148,19 +160,18 @@ func (h *Handler) GetFreeModelCandidates() []string {
 		}
 	}
 
-	// 3. 兜底内置基础免费模型（优先真实 0 算力混元模型，其后才是通用轻量模型）
+	// 3. 兜底内置真实 0 算力混元免费模型（绝不回退到已调价收费的 deepseek-v4.1-flash / glm-4-flash）
 	builtinDefaults := []string{
 		"global:hy4free",
 		"cn:hy4free",
 		"global:hy3",
 		"cn:hy3",
-		"deepseek-v4.1-flash",
-		"global:deepseek-v4.1-flash",
-		"cn:deepseek-v4.1-flash",
-		"deepseek-chat",
-		"glm-4-flash",
 	}
-	poolList = append(poolList, builtinDefaults...)
+	for _, m := range builtinDefaults {
+		if !h.isPaidModelOverride(m) {
+			poolList = append(poolList, m)
+		}
+	}
 
 	// 4. 去重并清洗
 	seen := make(map[string]bool)

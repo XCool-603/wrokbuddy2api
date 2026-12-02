@@ -75,6 +75,12 @@ func (h *Handler) isFreeTierModel(realm, bareModel, reqModel string) bool {
 	if IsFreeRouteAlias(reqModel) {
 		return true
 	}
+	if isBuiltinPaidModelOverride(bareModel) || isBuiltinPaidModelOverride(reqModel) {
+		return false
+	}
+	if h != nil && (h.isPaidModelOverride(reqModel) || h.isPaidModelOverride(bareModel) || (realm != "" && h.isPaidModelOverride(realm+":"+bareModel))) {
+		return false
+	}
 	lowerBare := strings.ToLower(strings.TrimSpace(bareModel))
 	lowerReq := strings.ToLower(strings.TrimSpace(reqModel))
 	for _, s := range []string{lowerBare, strings.TrimPrefix(strings.TrimPrefix(lowerReq, "global:"), "cn:")} {
@@ -521,6 +527,20 @@ func (h *Handler) modelList(includeBare ...bool) []map[string]any {
 			},
 		}
 		out = append(out, bareVideoModels...)
+	}
+
+	// 智能防误标：若模型已被确认/实测为收费模型（如 deepseek-v4.1-flash），覆写上游陈旧的 x0.00 标识
+	for _, entry := range out {
+		id, _ := entry["id"].(string)
+		if id == "" || !h.isPaidModelOverride(id) {
+			continue
+		}
+		if credits, _ := entry["credits"].(string); IsFreeCredits(credits) {
+			entry["credits"] = "paid (已调价收费)"
+		}
+		if desc, _ := entry["description"].(string); strings.Contains(desc, "[x0.00 credit]") {
+			entry["description"] = strings.Replace(desc, "[x0.00 credit]", "[paid]", 1)
+		}
 	}
 
 	return out

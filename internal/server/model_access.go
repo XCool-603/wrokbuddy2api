@@ -1,12 +1,138 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"workbuddy2api/internal/usermgr"
 )
+
+// isBuiltinPaidModelOverride 识别上游目录虽仍可能误标为 x0.00 或历史曾免费、
+// 但现已调整为收费的模型（如 deepseek-v4.1-flash 系列、glm-4-flash 等），防止误归为免费模型。
+func isBuiltinPaidModelOverride(modelID string) bool {
+	s := strings.ToLower(stripModelRealmPrefix(modelID))
+	switch s {
+	case "deepseek-v4.1-flash", "deepseek-v4.1-flash-sg", "deepseek-v4-flash",
+		"deepseek-chat", "deepseek-reasoner", "glm-4-flash":
+		return true
+	}
+	return false
+}
+
+func (h *Handler) paidModelsFilePath() string {
+	if h == nil || strings.TrimSpace(h.cfg.StateFile) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(h.cfg.StateFile), "paid_models.json")
+}
+
+func (h *Handler) loadObservedPaidModels() {
+	if h == nil {
+		return
+	}
+	p := h.paidModelsFilePath()
+	if p == "" {
+		return
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return
+	}
+	h.paidMu.Lock()
+	if h.observedPaidModels == nil {
+		h.observedPaidModels = make(map[string]bool)
+	}
+	for _, m := range list {
+		clean := strings.ToLower(strings.TrimSpace(m))
+		if clean != "" {
+			h.observedPaidModels[clean] = true
+		}
+	}
+	h.paidMu.Unlock()
+}
+
+// markObservedPaidModel 记录运行时实测扣费的模型，自动从免费模型池与免费白名单中降级剔除。
+func (h *Handler) markObservedPaidModel(realm, bareModel, reqModel string, credit float64) {
+	if h == nil {
+		return
+	}
+	keys := make([]string, 0, 3)
+	cleanBare := strings.ToLower(strings.TrimSpace(bareModel))
+	cleanRealm := strings.ToLower(strings.TrimSpace(realm))
+	cleanReq := strings.ToLower(strings.TrimSpace(reqModel))
+	if cleanBare != "" {
+		keys = append(keys, cleanBare)
+		if cleanRealm != "" {
+			keys = append(keys, cleanRealm+":"+cleanBare)
+		}
+	}
+	if cleanReq != "" && !IsFreeRouteAlias(cleanReq) {
+		keys = append(keys, cleanReq)
+	}
+	if len(keys) == 0 {
+		return
+	}
+
+	added := false
+	h.paidMu.Lock()
+	if h.observedPaidModels == nil {
+		h.observedPaidModels = make(map[string]bool)
+	}
+	for _, k := range keys {
+		if !h.observedPaidModels[k] {
+			h.observedPaidModels[k] = true
+			added = true
+		}
+	}
+	var snapshot []string
+	if added {
+		snapshot = make([]string, 0, len(h.observedPaidModels))
+		for k := range h.observedPaidModels {
+			snapshot = append(snapshot, k)
+		}
+	}
+	h.paidMu.Unlock()
+
+	if added {
+		log.Printf("WARN: [smart-free-guard] 检测到模型 %s (req=%s) 实际扣费 credit=%.4f（未触发免费额度上限），自动降级为收费模型", bareModel, reqModel, credit)
+		if fp := h.paidModelsFilePath(); fp != "" {
+			_ = os.MkdirAll(filepath.Dir(fp), 0755)
+			if raw, err := json.MarshalIndent(snapshot, "", "  "); err == nil {
+				_ = os.WriteFile(fp, raw, 0600)
+			}
+		}
+	}
+}
+
+// isPaidModelOverride 判断给定模型是否属于内置收费覆盖表或实测已扣费的降级模型。
+func (h *Handler) isPaidModelOverride(modelID string) bool {
+	clean := strings.ToLower(strings.TrimSpace(modelID))
+	if clean == "" {
+		return false
+	}
+	if isBuiltinPaidModelOverride(clean) {
+		return true
+	}
+	if h == nil {
+		return false
+	}
+	bare := strings.ToLower(stripModelRealmPrefix(clean))
+	h.paidMu.RLock()
+	defer h.paidMu.RUnlock()
+	if h.observedPaidModels == nil {
+		return false
+	}
+	return h.observedPaidModels[clean] || h.observedPaidModels[bare]
+}
 
 // requestUser 从请求上下文中读取认证后的用户对象；主全局 APIKey 或未启用多用户时返回 nil。
 func requestUser(r *http.Request) *usermgr.User {
@@ -54,6 +180,12 @@ func isBuiltinZeroCreditModel(modelID string) bool {
 
 // isConcreteModelFree 判断单个实体模型是否确认为 0 算力免费模型（读本地已知清单与已缓存目录，不发起外部请求）。
 func (h *Handler) isConcreteModelFree(realm, bareModel, rawModel string) bool {
+	if isBuiltinPaidModelOverride(bareModel) || isBuiltinPaidModelOverride(rawModel) {
+		return false
+	}
+	if h != nil && (h.isPaidModelOverride(rawModel) || h.isPaidModelOverride(bareModel) || (realm != "" && h.isPaidModelOverride(realm+":"+bareModel))) {
+		return false
+	}
 	if isBuiltinZeroCreditModel(bareModel) || isBuiltinZeroCreditModel(rawModel) {
 		return true
 	}
