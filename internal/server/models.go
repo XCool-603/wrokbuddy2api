@@ -75,21 +75,21 @@ func (h *Handler) isFreeTierModel(realm, bareModel, reqModel string) bool {
 	if IsFreeRouteAlias(reqModel) {
 		return true
 	}
-	if isBuiltinPaidModelOverride(bareModel) || isBuiltinPaidModelOverride(reqModel) {
+	checkRealm := strings.ToLower(strings.TrimSpace(realm))
+	if checkRealm == "" {
+		checkRealm, _, _ = normalizePaidCheckRealmAndBare(reqModel)
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(bareModel)), "-sg") && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(reqModel)), "cn:") {
+		checkRealm = "global"
+	}
+	if isBuiltinPaidModelOverrideForRealm(checkRealm, bareModel) {
 		return false
 	}
-	if h != nil && (h.isPaidModelOverride(reqModel) || h.isPaidModelOverride(bareModel) || (realm != "" && h.isPaidModelOverride(realm+":"+bareModel))) {
+	if h != nil && (h.isPaidModelOverride(checkRealm+":"+bareModel) || (strings.Contains(reqModel, ":") && h.isPaidModelOverride(reqModel))) {
 		return false
 	}
-	lowerBare := strings.ToLower(strings.TrimSpace(bareModel))
-	lowerReq := strings.ToLower(strings.TrimSpace(reqModel))
-	for _, s := range []string{lowerBare, strings.TrimPrefix(strings.TrimPrefix(lowerReq, "global:"), "cn:")} {
-		switch s {
-		case "hy4free", "hy4-free", "hunyuan-free", "hunyuan4-free", "hy4", "hy4free-preview",
-			"hy3", "hy3free", "hy3-free", "hunyuan3-free",
-			"hy4flash-exp1", "hy4flash-exp2", "hy4flash-exp3", "hy4flash-exp4":
-			return true
-		}
+	if isBuiltinZeroCreditModelForRealm(checkRealm, bareModel) {
+		return true
 	}
 	if h != nil {
 		for _, m := range h.cfg.FreeModels {

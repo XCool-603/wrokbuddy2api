@@ -160,10 +160,12 @@ func (h *Handler) GetFreeModelCandidates() []string {
 		}
 	}
 
-	// 3. 兜底内置真实 0 算力混元免费模型（绝不回退到已调价收费的 deepseek-v4.1-flash / glm-4-flash）
+	// 3. 兜底内置真实 0 算力免费模型（含国际版免费 deepseek-v4.1-flash / -sg 与两域混元免费；绝不回退到 CN 收费版 deepseek-v4.1-flash）
 	builtinDefaults := []string{
 		"global:hy4free",
 		"cn:hy4free",
+		"global:deepseek-v4.1-flash",
+		"global:deepseek-v4.1-flash-sg",
 		"global:hy3",
 		"cn:hy3",
 	}

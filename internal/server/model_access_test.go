@@ -195,6 +195,7 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 	// 3. 验证禁止未授权的付费模型、视频模型、dsh、cross-realm 前缀未授权及 /v1/messages (流式/非流式)
 	disallowedChatModels := []string{
 		"cn:gpt-5.2",
+		"cn:deepseek-v4.1-flash",
 		"deepseek-v4.1-flash",
 		"cn:claude-4.5-sonnet", // allowed 是 global:claude-*，cn: 前缀应被拒绝
 		"cn:kling-video-v3",
@@ -232,7 +233,7 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 
 	// 4. 验证允许免费模型、auto-free（且即使未传 model 或传 auto 也不会落到 deepseek-v4.1-flash）和显式允许的模型
 	upstreamModels = nil
-	for _, m := range []string{"auto-free", "", "auto", "cn:hy4free", "cn:glm-5", "global:claude-4.5-sonnet"} {
+	for _, m := range []string{"auto-free", "", "auto", "cn:hy4free", "cn:glm-5", "global:claude-4.5-sonnet", "global:deepseek-v4.1-flash", "global:deepseek-v4.1-flash-sg"} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"`+m+`","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+guestKey)
 		w := httptest.NewRecorder()
@@ -242,7 +243,7 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		}
 	}
 	for _, called := range upstreamModels {
-		if strings.Contains(called, "deepseek-v4.1-flash") || strings.Contains(called, "glm-4-flash") {
+		if strings.EqualFold(called, "glm-4-flash") {
 			t.Fatalf("restricted user routed to disallowed paid fallback model: %q (all=%v)", called, upstreamModels)
 		}
 	}
@@ -363,6 +364,9 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 	)
 	if !h.isPaidModelOverride("cn:sneaky-paid") {
 		t.Fatalf("expected cn:sneaky-paid to be marked as observed paid model")
+	}
+	if h.isPaidModelOverride("global:sneaky-paid") {
+		t.Fatalf("cn observed billing must NOT poison global:sneaky-paid")
 	}
 	trueVal := true
 	if err := mgr.SetUserPermissions("guest_share", usermgr.ModelScopeFreeOnly, nil, &trueVal, nil); err != nil {

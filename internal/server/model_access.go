@@ -12,16 +12,48 @@ import (
 	"workbuddy2api/internal/usermgr"
 )
 
-// isBuiltinPaidModelOverride 识别上游目录虽仍可能误标为 x0.00 或历史曾免费、
-// 但现已调整为收费的模型（如 deepseek-v4.1-flash 系列、glm-4-flash 等），防止误归为免费模型。
-func isBuiltinPaidModelOverride(modelID string) bool {
-	s := strings.ToLower(stripModelRealmPrefix(modelID))
-	switch s {
-	case "deepseek-v4.1-flash", "deepseek-v4.1-flash-sg", "deepseek-v4-flash",
+func normalizePaidCheckRealmAndBare(modelID string) (realm string, bare string, hasExplicit bool) {
+	clean := strings.ToLower(strings.TrimSpace(modelID))
+	if clean == "" {
+		return "", "", false
+	}
+	if strings.HasPrefix(clean, "global:") {
+		return "global", strings.TrimPrefix(clean, "global:"), true
+	}
+	if strings.HasPrefix(clean, "cn:") {
+		return "cn", strings.TrimPrefix(clean, "cn:"), true
+	}
+	if strings.HasSuffix(clean, "-sg") {
+		return "global", clean, false
+	}
+	return "cn", clean, false
+}
+
+// isBuiltinPaidModelOverrideForRealm 按接入域(cn/global)区分判定模型是否已调价收费：
+// 国际版 (global) deepseek-v4.1-flash / deepseek-v4.1-flash-sg 现为官方 0 算力免费模型；
+// 国内版 (cn) 及未指定前缀（默认走 cn）的 deepseek-v4.1-flash、deepseek-v4-flash、glm-4-flash 等仍为收费模型。
+func isBuiltinPaidModelOverrideForRealm(realm, bareModel string) bool {
+	r := strings.ToLower(strings.TrimSpace(realm))
+	b := strings.ToLower(strings.TrimSpace(stripModelRealmPrefix(bareModel)))
+	if b == "" {
+		return false
+	}
+	if r == "global" || strings.HasSuffix(b, "-sg") {
+		return false
+	}
+	switch b {
+	case "deepseek-v4.1-flash", "deepseek-v4-flash",
 		"deepseek-chat", "deepseek-reasoner", "glm-4-flash":
 		return true
 	}
 	return false
+}
+
+// isBuiltinPaidModelOverride 识别上游目录虽仍可能误标为 x0.00 或历史曾免费、
+// 但当前域已调整为收费的模型（如 cn:deepseek-v4.1-flash、glm-4-flash 等），防止误归为免费模型。
+func isBuiltinPaidModelOverride(modelID string) bool {
+	realm, bare, _ := normalizePaidCheckRealmAndBare(modelID)
+	return isBuiltinPaidModelOverrideForRealm(realm, bare)
 }
 
 func (h *Handler) paidModelsFilePath() string {
@@ -70,12 +102,13 @@ func (h *Handler) markObservedPaidModel(realm, bareModel, reqModel string, credi
 	cleanRealm := strings.ToLower(strings.TrimSpace(realm))
 	cleanReq := strings.ToLower(strings.TrimSpace(reqModel))
 	if cleanBare != "" {
-		keys = append(keys, cleanBare)
 		if cleanRealm != "" {
 			keys = append(keys, cleanRealm+":"+cleanBare)
+		} else {
+			keys = append(keys, cleanBare)
 		}
 	}
-	if cleanReq != "" && !IsFreeRouteAlias(cleanReq) {
+	if cleanReq != "" && !IsFreeRouteAlias(cleanReq) && (cleanRealm == "" || strings.Contains(cleanReq, ":")) {
 		keys = append(keys, cleanReq)
 	}
 	if len(keys) == 0 {
@@ -113,25 +146,31 @@ func (h *Handler) markObservedPaidModel(realm, bareModel, reqModel string, credi
 	}
 }
 
-// isPaidModelOverride 判断给定模型是否属于内置收费覆盖表或实测已扣费的降级模型。
+// isPaidModelOverride 判断给定模型是否属于内置收费覆盖表或实测已扣费的降级模型（按 realm 隔离，避免 cn 扣费误伤 global 免费）。
 func (h *Handler) isPaidModelOverride(modelID string) bool {
 	clean := strings.ToLower(strings.TrimSpace(modelID))
 	if clean == "" {
 		return false
 	}
-	if isBuiltinPaidModelOverride(clean) {
+	realm, bare, hasExplicit := normalizePaidCheckRealmAndBare(clean)
+	if isBuiltinPaidModelOverrideForRealm(realm, bare) {
 		return true
 	}
 	if h == nil {
 		return false
 	}
-	bare := strings.ToLower(stripModelRealmPrefix(clean))
 	h.paidMu.RLock()
 	defer h.paidMu.RUnlock()
 	if h.observedPaidModels == nil {
 		return false
 	}
-	return h.observedPaidModels[clean] || h.observedPaidModels[bare]
+	if h.observedPaidModels[clean] || h.observedPaidModels[realm+":"+bare] {
+		return true
+	}
+	if !hasExplicit {
+		return h.observedPaidModels[bare]
+	}
+	return false
 }
 
 // requestUser 从请求上下文中读取认证后的用户对象；主全局 APIKey 或未启用多用户时返回 nil。
@@ -163,36 +202,60 @@ func effectiveVideoReqOwner(r *http.Request) string {
 	return u.ID
 }
 
-// isBuiltinZeroCreditModel 识别官方明确 0 算力（x0.00）的内置免费模型与混元免费别名。
-// 注意：deepseek-v4.1-flash / glm-4-flash 等轻量付费模型不在此列。
-func isBuiltinZeroCreditModel(modelID string) bool {
-	s := strings.ToLower(strings.TrimSpace(modelID))
-	s = strings.TrimPrefix(s, "global:")
-	s = strings.TrimPrefix(s, "cn:")
+// isBuiltinZeroCreditModelForRealm 按域识别官方明确 0 算力（x0.00）的内置免费模型：
+// 混元免费系列两域均免费；deepseek-v4.1-flash / deepseek-v4.1-flash-sg 仅国际版 (global) 免费。
+func isBuiltinZeroCreditModelForRealm(realm, modelID string) bool {
+	r := strings.ToLower(strings.TrimSpace(realm))
+	s := strings.ToLower(strings.TrimSpace(stripModelRealmPrefix(modelID)))
 	switch s {
 	case "hy4free", "hy4-free", "hunyuan-free", "hunyuan4-free", "hy4", "hy4free-preview",
 		"hy3", "hy3free", "hy3-free", "hunyuan3-free", "hy3-preview",
 		"hy4flash-exp1", "hy4flash-exp2", "hy4flash-exp3", "hy4flash-exp4":
 		return true
+	case "deepseek-v4.1-flash-sg":
+		return r == "" || r == "global"
+	case "deepseek-v4.1-flash":
+		return r == "global"
 	}
 	return false
 }
 
+// isBuiltinZeroCreditModel 识别官方明确 0 算力（x0.00）的内置免费模型与混元免费别名。
+func isBuiltinZeroCreditModel(modelID string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if strings.HasPrefix(lower, "global:") {
+		return isBuiltinZeroCreditModelForRealm("global", strings.TrimPrefix(lower, "global:"))
+	}
+	if strings.HasPrefix(lower, "cn:") {
+		return isBuiltinZeroCreditModelForRealm("cn", strings.TrimPrefix(lower, "cn:"))
+	}
+	if strings.HasSuffix(lower, "-sg") {
+		return isBuiltinZeroCreditModelForRealm("global", lower)
+	}
+	return isBuiltinZeroCreditModelForRealm("", lower)
+}
+
 // isConcreteModelFree 判断单个实体模型是否确认为 0 算力免费模型（读本地已知清单与已缓存目录，不发起外部请求）。
 func (h *Handler) isConcreteModelFree(realm, bareModel, rawModel string) bool {
-	if isBuiltinPaidModelOverride(bareModel) || isBuiltinPaidModelOverride(rawModel) {
+	checkRealm := strings.ToLower(strings.TrimSpace(realm))
+	if checkRealm == "" {
+		checkRealm, _, _ = normalizePaidCheckRealmAndBare(rawModel)
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(bareModel)), "-sg") && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawModel)), "cn:") {
+		checkRealm = "global"
+	}
+	if isBuiltinPaidModelOverrideForRealm(checkRealm, bareModel) {
 		return false
 	}
-	if h != nil && (h.isPaidModelOverride(rawModel) || h.isPaidModelOverride(bareModel) || (realm != "" && h.isPaidModelOverride(realm+":"+bareModel))) {
+	if h != nil && (h.isPaidModelOverride(checkRealm+":"+bareModel) || (strings.Contains(rawModel, ":") && h.isPaidModelOverride(rawModel))) {
 		return false
 	}
-	if isBuiltinZeroCreditModel(bareModel) || isBuiltinZeroCreditModel(rawModel) {
+	if isBuiltinZeroCreditModelForRealm(checkRealm, bareModel) {
 		return true
 	}
 	if h == nil {
 		return false
 	}
-	checkRealm := strings.ToLower(strings.TrimSpace(realm))
 	cleanBare := strings.TrimSpace(bareModel)
 	if cleanBare == "" {
 		return false
