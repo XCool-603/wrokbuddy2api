@@ -375,4 +375,13 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 	if sneakyW.Code != http.StatusForbidden {
 		t.Fatalf("demoted sneaky-paid model should return 403 for free_only user, got %d: %s", sneakyW.Code, sneakyW.Body.String())
 	}
+
+	// 10. 非管理员（即使能登录控制台的普通用户）也不允许自行重置分配/共享的 API Key -> 403
+	resetSelfReq := httptest.NewRequest(http.MethodPost, "/ui/user/apikey/reset", nil)
+	resetSelfReq.AddCookie(viewerCookie)
+	resetSelfW := httptest.NewRecorder()
+	h.ServeHTTP(resetSelfW, resetSelfReq)
+	if resetSelfW.Code != http.StatusForbidden {
+		t.Fatalf("non-admin /ui/user/apikey/reset should return 403, got %d: %s", resetSelfW.Code, resetSelfW.Body.String())
+	}
 }

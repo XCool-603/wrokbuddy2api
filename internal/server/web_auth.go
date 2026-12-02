@@ -558,6 +558,10 @@ func (h *Handler) handleUserAPIKeyReset(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "未登录"})
 		return
 	}
+	if user.Role != usermgr.RoleAdmin && user.Username != "admin" {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "权限不足：分享账户或普通用户的 API Key 仅限管理员重置"})
+		return
+	}
 
 	if h.cfg.UserMgr == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未启用用户系统"})

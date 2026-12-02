@@ -499,7 +499,7 @@
                 <span class="font-medium">您的专属 API Key</span>
                 <div class="space-x-2">
                   <button onclick="copyApiKey()" class="text-indigo-400 hover:text-indigo-300 text-[11px]">复制</button>
-                  <button onclick="resetMyAPIKey()" class="text-amber-400 hover:text-amber-300 text-[11px] font-medium" title="生成全新的 API Key 并让旧 Key 立即失效">重置Key</button>
+                  <button id="btnResetMyKey" onclick="resetMyAPIKey()" class="text-amber-400 hover:text-amber-300 text-[11px] font-medium" title="生成全新的 API Key 并让旧 Key 立即失效">重置Key</button>
                   <button id="btnSaveApiKey" onclick="saveApiKey()" class="text-emerald-400 hover:text-emerald-300 text-[11px] font-medium">保存修改</button>
                 </div>
               </div>
@@ -2118,6 +2118,10 @@ eyJhbGciOi...----refresh_token_here'></textarea>
             if (navAdminUsersBtn) navAdminUsersBtn.classList.add('hidden');
             if (mainTabBtnUsers) mainTabBtnUsers.classList.add('hidden');
           }
+          const btnResetMyKey = document.getElementById('btnResetMyKey');
+          const btnSaveApiKey = document.getElementById('btnSaveApiKey');
+          if (btnResetMyKey) btnResetMyKey.classList.toggle('hidden', currentUser.role !== 'admin');
+          if (btnSaveApiKey) btnSaveApiKey.classList.toggle('hidden', currentUser.role !== 'admin');
           if (navLogoutBtn) navLogoutBtn.classList.remove('hidden');
         } else {
           if (navUserBadge) navUserBadge.classList.add('hidden');
