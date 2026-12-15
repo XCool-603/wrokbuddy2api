@@ -443,3 +443,59 @@ func TestAllCoolingProbesOnlySingleEarliestAccount(t *testing.T) {
 		t.Fatalf("expected single probe on earliest-expiring u1 only, got %v", called)
 	}
 }
+
+func TestAutoFreeDoesNotCrossFailoverToPaidCN(t *testing.T) {
+	var cnModels []string
+	srvCN := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		cnModels = append(cnModels, req.Model)
+		if req.Model == "deepseek-v4.1-flash" {
+			t.Fatalf("auto-free leaked global:deepseek-v4.1-flash onto paid CN account")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`data: {"id":"cn-free","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"))
+	}))
+	defer srvCN.Close()
+
+	srvGL := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":6004,"msg":"usage exceeds frequency limit"}`))
+	}))
+	defer srvGL.Close()
+
+	up := upstream.New()
+	up.ChatBaseCN = srvCN.URL
+	up.BillingBaseCN = srvCN.URL
+	up.ChatBaseGlobal = srvGL.URL
+	up.BillingBaseGlobal = srvGL.URL
+
+	p := pool.New("")
+	cn1 := &auth.Auth{UID: "cn1", AccessToken: "at-cn1", Domain: "www.codebuddy.cn", ExpiresAt: 9999999999}
+	gl1 := &auth.Auth{UID: "gl1", AccessToken: "at-gl1", Domain: "www.workbuddy.ai", ExpiresAt: 9999999999}
+	gl1.SetRealm("global")
+	p.Add(cn1)
+	p.Add(gl1)
+	p.CooldownSoftForModel("gl1", time.Minute, time.Now().Add(10*time.Minute), "deepseek-v4.1-flash", "6004")
+
+	h := NewHandler(Config{
+		Pool:          p,
+		Upstream:      up,
+		GlobalEnabled: true,
+		FreeModels:    []string{"global:deepseek-v4.1-flash", "cn:hy3"},
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(`{"model":"auto-free","messages":[{"role":"user","content":"hi"}],"stream":false}`)))
+	w := httptest.NewRecorder()
+	h.chatCompletions(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from cn:hy3 fallback, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(cnModels) != 1 || cnModels[0] != "hy3" {
+		t.Fatalf("expected CN to receive only hy3, got %v", cnModels)
+	}
+}

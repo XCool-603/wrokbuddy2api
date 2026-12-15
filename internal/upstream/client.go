@@ -1602,18 +1602,27 @@ func (c *Client) UserResourceDetailed(a *auth.Auth, soon time.Duration) (remain 
 		if r < 0 {
 			r = 0
 		}
+		var parsedEnd time.Time
+		var hasEnd bool
+		if acct.CycleEndTime != "" {
+			if end, perr := time.ParseInLocation(packageEndLayout, acct.CycleEndTime, softRateResetLoc); perr == nil {
+				parsedEnd = end
+				hasEnd = true
+			}
+		}
+		if hasEnd && parsedEnd.Before(now.Add(-time.Minute)) {
+			// 已超过 CycleEndTime（幽灵过期包），不计入可用余量或快过期梯队，避免把已失效包排在最前面
+			continue
+		}
 		remain += r
 		// 分桶：仅 soon>0 且能解析出有效到期时间、且确实在窗口内 → Expiring。
-		if soon > 0 && r > 0 && acct.CycleEndTime != "" && acct.Status != 3 {
-			// 上游时间为 UTC+8 墙钟（与 softRateResetLoc 同口径，官网展示时区）。
-			if end, perr := time.ParseInLocation(packageEndLayout, acct.CycleEndTime, softRateResetLoc); perr == nil {
-				if !end.After(now.Add(soon)) {
-					buckets.Expiring += r
-					if buckets.EarliestExpireAt.IsZero() || end.Before(buckets.EarliestExpireAt) {
-						buckets.EarliestExpireAt = end
-					}
-					continue
+		if soon > 0 && r > 0 && hasEnd && acct.Status != 3 {
+			if !parsedEnd.After(now.Add(soon)) {
+				buckets.Expiring += r
+				if buckets.EarliestExpireAt.IsZero() || parsedEnd.Before(buckets.EarliestExpireAt) {
+					buckets.EarliestExpireAt = parsedEnd
 				}
+				continue
 			}
 		}
 		buckets.Stable += r
@@ -1871,9 +1880,11 @@ func (c *Client) UserResourceBreakdown(a *auth.Auth, soon time.Duration) (Credit
 		isActive := p.Status == 0 && remain > 0
 		expiringSoon := false
 		var expireAt time.Time
-		if soon > 0 && isActive && strings.TrimSpace(p.CycleEndTime) != "" {
+		if strings.TrimSpace(p.CycleEndTime) != "" {
 			if t, perr := time.ParseInLocation(packageEndLayout, strings.TrimSpace(p.CycleEndTime), softRateResetLoc); perr == nil {
-				if !t.After(cutoff) {
+				if t.Before(now.Add(-time.Minute)) {
+					isActive = false
+				} else if soon > 0 && isActive && !t.After(cutoff) {
 					expiringSoon = true
 					expireAt = t
 				}

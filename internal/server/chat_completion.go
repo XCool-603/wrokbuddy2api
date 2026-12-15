@@ -348,7 +348,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 则动态故障转移到另一个域（如 cn <-> global），实现双域容灾互补。
 				// 仅在显式指定了域前缀且池中根本没有任何该域账号时，严格返回 503（测试 TestChatRealmGlobalAbortedNoGlobalAccount 保险契约）。
 				totalInRealm, _, _, _, _ := h.cfg.Pool.CountsDetailedForRealm(realm)
-				canFailover := canCandidateCrossFailover(candModel, peek.Model, realm, bareModel, totalInRealm)
+				canFailover := h.canCandidateCrossFailover(candModel, peek.Model, realm, bareModel, totalInRealm)
 				otherRealm := "global"
 				if realm == "global" {
 					otherRealm = "cn"
@@ -397,7 +397,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					lastPing := waitStart
 					flusher, _ := w.(http.Flusher)
 					totalInRealmQueue, _, _, _, _ := h.cfg.Pool.CountsDetailedForRealm(realm)
-					canFailoverQueue := canCandidateCrossFailover(candModel, peek.Model, realm, bareModel, totalInRealmQueue)
+					canFailoverQueue := h.canCandidateCrossFailover(candModel, peek.Model, realm, bareModel, totalInRealmQueue)
 					otherRealmQueue := "global"
 					if realm == "global" {
 						otherRealmQueue = "cn"

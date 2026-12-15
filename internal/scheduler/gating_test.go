@@ -229,8 +229,9 @@ func TestRunKeepaliveStillRefreshesGlobal(t *testing.T) {
 // TestSyncAllCreditsCoversBothCNAndGlobal 验证 SyncAllCredits 同时拉取 CN 与 global 账号的
 // 余额、快过期积分及最早到期时刻。
 func TestSyncAllCreditsCoversBothCNAndGlobal(t *testing.T) {
-	cnExp := "2026-12-03 10:00:00"
-	glExp := "2026-12-02 08:30:00"
+	now := time.Now()
+	cnExp := now.Add(3 * 24 * time.Hour).Format("2006-01-02 15:04:05")
+	glExp := now.Add(2 * 24 * time.Hour).Format("2006-01-02 15:04:05")
 	cnSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"code":0,"data":{"Response":{"Data":{"Accounts":[{"PackageName":"CN奖励","CycleEndTime":"` + cnExp + `","CycleCapacitySize":500,"CycleCapacityRemain":120,"CycleCapacityUsed":380}]}}}}`))
 	}))

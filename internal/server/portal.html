@@ -985,9 +985,47 @@ curl ${currentBaseURL}/videos/generations \\
     }
     renderActiveCode();
 
+    async function copyPortalClipboard(text, onCopied) {
+      if (!text) return false;
+      let copied = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (err) {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          ta.style.left = '-9999px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (err) {
+          copied = false;
+        }
+      }
+      if (copied) {
+        if (onCopied) onCopied();
+        return true;
+      }
+      prompt('当前浏览器限制了自动剪贴板，请手动按 Ctrl+C 复制:', text);
+      return false;
+    }
+
     function copyActiveCodeSnippet() {
       const code = snippets[currentCodeLang] || snippets.curl;
-      navigator.clipboard.writeText(code).then(() => {
+      copyPortalClipboard(code, () => {
         const btnText = document.getElementById('copySnippetBtnText');
         if (btnText) {
           btnText.innerText = '已复制！';
@@ -997,7 +1035,7 @@ curl ${currentBaseURL}/videos/generations \\
     }
 
     function copyGatewayBaseURL() {
-      navigator.clipboard.writeText(currentBaseURL).then(() => {
+      copyPortalClipboard(currentBaseURL, () => {
         const textEl = document.getElementById('copyEndpointText');
         if (textEl) {
           textEl.innerText = '已复制端点地址！';
@@ -1007,7 +1045,7 @@ curl ${currentBaseURL}/videos/generations \\
     }
 
     function copyText(str) {
-      navigator.clipboard.writeText(str).then(() => {
+      copyPortalClipboard(str, () => {
         alert('已复制模型 ID: ' + str);
       });
     }

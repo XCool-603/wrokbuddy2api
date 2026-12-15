@@ -165,3 +165,27 @@ func TestUserResourceDetailedTotalMatchesLegacy(t *testing.T) {
 		t.Errorf("total=%d != remain=%d", buckets.Total(), remain)
 	}
 }
+
+func TestUserResourceDetailedSkipsAlreadyExpiredGhostPackage(t *testing.T) {
+	now := time.Now()
+	expired2h := now.Add(-2 * time.Hour).Format(packageEndLayout)
+	valid10h := now.Add(10 * time.Hour).Format(packageEndLayout)
+	c := testClient(func(r *http.Request) (*http.Response, error) {
+		return mkDetailedResp(
+			`{"PackageName":"已过期幽灵包","Status":0,"CycleEndTime":"` + expired2h + `","CycleCapacitySize":100,"CycleCapacityRemain":50,"CycleCapacityUsed":50},` +
+				`{"PackageName":"即将过期有效包","Status":0,"CycleEndTime":"` + valid10h + `","CycleCapacitySize":100,"CycleCapacityRemain":30,"CycleCapacityUsed":70}`), nil
+	})
+	remain, buckets, err := c.UserResourceDetailed(&auth.Auth{AccessToken: "at", UID: "u-ghost"}, 7*24*time.Hour)
+	if err != nil {
+		t.Fatalf("detailed: %v", err)
+	}
+	if remain != 30 {
+		t.Errorf("remain=%d want 30 (must skip already-expired -2h ghost package)", remain)
+	}
+	if buckets.Expiring != 30 {
+		t.Errorf("expiring=%d want 30", buckets.Expiring)
+	}
+	if buckets.EarliestExpireAt.IsZero() || !buckets.EarliestExpireAt.After(now) {
+		t.Errorf("EarliestExpireAt=%v want future (+10h), not already-expired ghost package", buckets.EarliestExpireAt)
+	}
+}

@@ -240,13 +240,24 @@ func (h *Handler) SortCandidatesByHealth(candidates []string) []string {
 }
 
 // canCandidateCrossFailover 报告 candidate model 是否允许在主域无健康账号时跨域补位。
-func canCandidateCrossFailover(candModel, origModel, realm, bareModel string, totalInRealm int) bool {
+func (h *Handler) canCandidateCrossFailover(candModel, origModel, realm, bareModel string, totalInRealm int) bool {
 	if realm == "cn" && strings.HasPrefix(strings.ToLower(bareModel), "hy4flash-exp") {
 		return false // CN 实验免费变体仅 CN 存在，避免无效路由到 global 撞 11102
 	}
 	hasExplicitPrefix := strings.HasPrefix(origModel, "cn:") || strings.HasPrefix(origModel, "global:")
 	if strings.HasPrefix(candModel, "cn:") || strings.HasPrefix(candModel, "global:") {
 		hasExplicitPrefix = true
+	}
+	otherRealm := "global"
+	if realm == "global" {
+		otherRealm = "cn"
+	}
+	// 白嫖严格域隔离：免费候选模型（尤其是 global:deepseek-v4.1-flash）在对端域非免费或已实测收费时，严禁跨域补位烧付费积分
+	if hasExplicitPrefix && h != nil && (IsFreeRouteAlias(origModel) || h.isFreeTierModel(realm, bareModel, candModel)) {
+		otherFull := otherRealm + ":" + bareModel
+		if h.isPaidModelOverride(otherFull) || !h.isFreeTierModel(otherRealm, bareModel, otherFull) {
+			return false
+		}
 	}
 	return !hasExplicitPrefix || totalInRealm > 0
 }
@@ -261,7 +272,7 @@ func (h *Handler) hasHealthyForCandidate(candModel, origModel, owner string) boo
 		return true
 	}
 	totalInRealm, _, _, _, _ := h.cfg.Pool.CountsDetailedForRealm(realm)
-	if canCandidateCrossFailover(candModel, origModel, realm, bare, totalInRealm) {
+	if h.canCandidateCrossFailover(candModel, origModel, realm, bare, totalInRealm) {
 		otherRealm := "global"
 		if realm == "global" {
 			otherRealm = "cn"

@@ -91,6 +91,10 @@
     .custom-scroll::-webkit-scrollbar-thumb:hover {
       background: #475569;
     }
+    input, textarea {
+      -webkit-user-select: text;
+      user-select: text;
+    }
   </style>
 </head>
 <body class="text-slate-100 min-h-screen font-sans antialiased selection:bg-indigo-500 selection:text-white">
@@ -119,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.2.15</span>
+              <span id="appVersionText">v1.3.1</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -504,7 +508,7 @@
                 </div>
               </div>
               <div class="relative flex items-center">
-                <input id="inputApiKey" type="text" placeholder="留空则不鉴权（如 sk-workbuddy2api）" class="w-full bg-slate-900 border border-slate-800/80 rounded-xl px-3.5 py-2.5 font-mono text-xs text-emerald-400 focus:outline-none focus:border-indigo-500 transition pr-20" />
+                <input id="inputApiKey" type="text" oninput="this.dataset.dirty='1'" placeholder="留空则不鉴权（如 sk-workbuddy2api）" class="w-full bg-slate-900 border border-slate-800/80 rounded-xl px-3.5 py-2.5 font-mono text-xs text-emerald-400 focus:outline-none focus:border-indigo-500 transition pr-20" />
                 <span id="saveKeyFeedback" class="absolute right-3 text-[11px] text-emerald-400 hidden">已保存</span>
               </div>
               <p class="text-[11px] text-slate-500 mt-1.5">每个用户账号拥有独立隔离的 API Key，调用时自动锁定路由至属于您自己的专属账号池。</p>
@@ -770,7 +774,7 @@
 
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1.5">接入 API Key</label>
-            <input id="chatApiKey" type="text" class="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono" value="test_key" />
+            <input id="chatApiKey" type="text" oninput="this.dataset.dirty='1'" class="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono" value="test_key" />
           </div>
         </div>
 
@@ -2140,11 +2144,11 @@ eyJhbGciOi...----refresh_token_here'></textarea>
 
         if (data.apiKey !== undefined) {
           const keyInput = document.getElementById('inputApiKey');
-          if (keyInput && document.activeElement !== keyInput) {
+          if (keyInput && document.activeElement !== keyInput && !keyInput.dataset.dirty) {
             keyInput.value = data.apiKey;
           }
           const chatKey = document.getElementById('chatApiKey');
-          if (chatKey && (!chatKey.value || document.activeElement !== chatKey)) {
+          if (chatKey && document.activeElement !== chatKey && !chatKey.dataset.dirty) {
             chatKey.value = data.apiKey;
           }
         }
@@ -2754,8 +2758,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
 
     function copyOAuthUrl() {
       if (!currentOAuthUrl) return;
-      navigator.clipboard.writeText(currentOAuthUrl);
-      alert('已复制授权链接！请在浏览器的【无痕模式/隐私窗口】中粘贴打开，以登录其他账号。');
+      copyToClipboard(currentOAuthUrl, '已复制授权链接！请在浏览器的【无痕模式/隐私窗口】中粘贴打开，以登录其他账号。');
     }
 
     function startAutoPolling() {
@@ -3183,11 +3186,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     // ==========================================
     function copyInviteLink(url, code) {
       const finalUrl = url || ('https://workbuddy.cn/i/' + code);
-      navigator.clipboard.writeText(finalUrl).then(() => {
-        alert('🎉 已复制该账号的专属邀请链接！\n\n链接: ' + finalUrl + '\n\n食用指南: 在浏览器无痕/隐私窗口打开此链接注册新账号，老号和新号双向均可获赠算力奖励！');
-      }).catch(() => {
-        prompt('请复制以下专属邀请链接:', finalUrl);
-      });
+      copyToClipboard(finalUrl, '🎉 已复制该账号的专属邀请链接！\n\n链接: ' + finalUrl + '\n\n食用指南: 在浏览器无痕/隐私窗口打开此链接注册新账号，老号和新号双向均可获赠算力奖励！');
     }
 
     function openInviteModal() {
@@ -3247,17 +3246,13 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     function copyCurrentInviteCode() {
       const code = document.getElementById('inviteCodeDisplay').textContent;
       if (!code || code === '-') return;
-      navigator.clipboard.writeText(code).then(() => {
-        alert('已复制专属邀请码: ' + code);
-      });
+      copyToClipboard(code, '已复制专属邀请码: ' + code);
     }
 
     function copyCurrentInviteUrl() {
       const url = document.getElementById('inviteUrlDisplay').value;
       if (!url) return;
-      navigator.clipboard.writeText(url).then(() => {
-        alert('🎉 已复制专属邀请注册链接！\n\n' + url + '\n\n可以在浏览器隐私/无痕模式下打开注册 2-3 个新账号，双方均得算力福利！');
-      });
+      copyToClipboard(url, '🎉 已复制专属邀请注册链接！\n\n' + url + '\n\n可以在浏览器隐私/无痕模式下打开注册 2-3 个新账号，双方均得算力福利！');
     }
 
     async function submitBindInvite() {
@@ -4024,10 +4019,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     }
 
     function copyModelId(modelId) {
-      navigator.clipboard.writeText(modelId);
       const sel = document.getElementById('chatModel');
       if (sel) sel.value = modelId;
-      alert('已复制模型 ID: ' + modelId + '\n已自动填入左侧测试选择框！');
+      copyToClipboard(modelId, '已复制模型 ID: ' + modelId + '\n已自动填入左侧测试选择框！');
     }
 
     async function testModelQuick(modelId) {
@@ -4286,8 +4280,11 @@ eyJhbGciOi...----refresh_token_here'></textarea>
 
     function copyApiKey() {
       const text = document.getElementById('inputApiKey').value.trim();
-      navigator.clipboard.writeText(text);
-      alert(text ? '已复制 API Key 到剪贴板: ' + text : '当前未设置 API Key（无须鉴权）');
+      if (!text) {
+        alert('当前未设置 API Key（无须鉴权）');
+        return;
+      }
+      copyToClipboard(text, '已复制 API Key 到剪贴板: ' + text);
     }
 
     async function saveApiKey() {
@@ -4307,8 +4304,13 @@ eyJhbGciOi...----refresh_token_here'></textarea>
         if (data.success) {
           feedback.classList.remove('hidden');
           setTimeout(() => feedback.classList.add('hidden'), 2500);
+          const keyInput = document.getElementById('inputApiKey');
+          if (keyInput) keyInput.dataset.dirty = '';
           const chatKey = document.getElementById('chatApiKey');
-          if (chatKey) chatKey.value = key;
+          if (chatKey) {
+            chatKey.value = key;
+            chatKey.dataset.dirty = '';
+          }
         } else {
           alert('保存失败: ' + (data.error || '未知错误'));
         }
@@ -4420,9 +4422,10 @@ eyJhbGciOi...----refresh_token_here'></textarea>
 
     function copyText(elementId) {
       const el = document.getElementById(elementId);
+      if (!el) return;
       const text = (el.value !== undefined ? el.value : el.innerText).trim();
-      navigator.clipboard.writeText(text);
-      alert('已复制到剪贴板: ' + text);
+      if (!text) return;
+      copyToClipboard(text, '已复制到剪贴板: ' + text);
     }
 
     function escapeHtml(str) {
@@ -4701,13 +4704,42 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       renderAdminUsers(filtered);
     }
 
-    function copyToClipboard(text, msg) {
-      if (!text) return;
-      navigator.clipboard.writeText(text).then(() => {
-        alert(msg || '已成功复制到剪贴板！');
-      }).catch(() => {
-        prompt('请手动按 Ctrl+C 复制:', text);
-      });
+    async function copyToClipboard(text, msg) {
+      if (!text) return false;
+      let copied = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (err) {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          ta.style.left = '-9999px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (err) {
+          copied = false;
+        }
+      }
+      if (copied) {
+        if (msg) alert(msg);
+        return true;
+      }
+      prompt('当前浏览器限制了自动剪贴板，请手动按 Ctrl+C 复制:', text);
+      return false;
     }
 
     function renderAdminUsers(users) {
@@ -5780,8 +5812,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     function copyDshCmd() {
       const el = document.getElementById('dshEnvCode');
       if (!el) return;
-      navigator.clipboard.writeText(el.innerText);
-      alert('已复制 dsh 启动命令！');
+      copyToClipboard(el.innerText, '已复制 dsh 启动命令！');
     }
 
     async function exportDshEnv() {
