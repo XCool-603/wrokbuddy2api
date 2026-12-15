@@ -14,16 +14,12 @@ import (
 
 const (
 	// defaultClientVersion 出站 WorkBuddy 客户端版本段（UA 的 `WorkBuddy/<ver>` 与
-	// 白名单头组的 X-IDE-Version）。对齐官方 WorkBuddy Desktop 分发包版本
-	// （/tmp/wb-ua-fp/step1-fingerprint.md §1.2：WORKBUDDY_CLIENT_VERSION = 桌面端
-	// package.json version，5.5.4 分发包即 5.5.4）。config upstream.client_version
-	// 可覆盖（空 = 内置默认）。
-	defaultClientVersion = "5.5.4"
-	// defaultCliVersion 出站 UA 中 `CLI/<ver>` 段版本。对齐官方内置 CLI
-	// （step1 §1.4：cli/package.json publishConfig.customPackage version = 2.137.1
-	// → resolveBundledCliUserAgent() 返回 CLI/2.137.1）。config upstream.cli_version
-	// 可覆盖（空 = 内置默认）。
-	defaultCliVersion = "2.137.1"
+	// 白名单头组的 X-IDE-Version / X-Client-Version）。对齐官方 WorkBuddy Desktop 最新分发包 5.11.3。
+	// config upstream.client_version 可覆盖（空 = 内置默认）。
+	defaultClientVersion = "5.11.3"
+	// defaultCliVersion 出站 UA 中 `CLI/<ver>` 段版本。对齐官方内置 CLI (@genie/agent-cli 2.176.0)。
+	// config upstream.cli_version 可覆盖（空 = 内置默认）。
+	defaultCliVersion = "2.176.0"
 
 	originRefererCN     = "https://www.codebuddy.cn"
 	originRefererGlobal = "https://www.workbuddy.ai"
@@ -351,11 +347,16 @@ func (c *Client) injectAttribution(req *http.Request) {
 		req.Header.Set("X-Product", "SaaS")
 		return
 	}
+	ver := c.clientVersion()
 	req.Header.Set("X-Agent-Purpose", "conversation")
+	req.Header.Set("X-Agent-Intent", "conversation")
 	req.Header.Set("X-IDE-Name", name)
 	req.Header.Set("X-IDE-Type", name)
-	req.Header.Set("X-IDE-Version", c.clientVersion())
+	req.Header.Set("X-IDE-Version", ver)
 	req.Header.Set("X-Product", name)
+	req.Header.Set("X-Client-Product", name)
+	req.Header.Set("X-Client-Version", ver)
+	req.Header.Set("X-Product-Version", ver)
 }
 
 // injectClientIP 在 PassthroughIP 开启时把 clientIP 参数透传给上游。

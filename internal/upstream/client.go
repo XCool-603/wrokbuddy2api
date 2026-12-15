@@ -4,6 +4,7 @@ package upstream
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -729,9 +730,11 @@ type Client struct {
 	BillingBaseGlobal string
 
 	// GlobalEnabled 是否启用 global realm 路由（config global.enabled，缺省 true）。
-	// false 即显式逃生门：即使用户 auth 写了 realm=global 也**不**路由到 global base——
-	// chatBase/billingBase 返回 CN base，路径也走 CN（双保险，与 auth.Realm() 的开关闸呼应）。
 	GlobalEnabled bool
+
+	// GzipMinBytes 出站请求体大于等于此字节数时自动启用 Content-Encoding: gzip 压缩（0 = 禁用）。
+	// 生产默认 NewWithProxy 为 32768（32KB），对齐 WorkBuddy RequestBodyGzip 特性。
+	GzipMinBytes int
 }
 
 // New 生产默认值。Transport 由 newTransport() 集中构造（连接层加固：禁 h2 /
@@ -749,6 +752,7 @@ func NewWithProxy(proxyURL string) *Client {
 		SanitizeFingerprints: true,
 		ChatBaseCN:           "https://copilot.tencent.com",
 		BillingBaseCN:        "https://www.codebuddy.cn",
+		GzipMinBytes:         32768,
 	}
 }
 
@@ -1113,11 +1117,25 @@ func (c *Client) ChatStreamContext(ctx context.Context, a *auth.Auth, body []byt
 	// 不可达 cancel() 是潜伏 nil-panic，已删；chatPaths 恒非空由构造保证）。
 	for _, path := range c.chatPaths(a) {
 		url := c.chatBase(a) + path
-		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(prepared))
+		reqBody := prepared
+		useGzip := c.GzipMinBytes > 0 && len(prepared) >= c.GzipMinBytes
+		if useGzip {
+			var gzBuf bytes.Buffer
+			zw := gzip.NewWriter(&gzBuf)
+			if _, werr := zw.Write(prepared); werr == nil && zw.Close() == nil {
+				reqBody = gzBuf.Bytes()
+			} else {
+				useGzip = false
+			}
+		}
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(reqBody))
 		if err != nil {
 			return nil, 0, nil, err
 		}
 		c.ChatHeaders(req, a, clientIP, meta)
+		if useGzip {
+			req.Header.Set("Content-Encoding", "gzip")
+		}
 		// 从调用方 ctx 派生：保留取消传播（父 ctx 取消 → 本 ctx 取消），
 		// 同时 monitorBody.Close 仍能独立 cancel 本分支（空闲掐流）。
 		reqCtx, cancel := context.WithCancel(ctx)
@@ -1194,9 +1212,10 @@ type ModelInfo struct {
 	SupportsReasoning bool     // supportsReasoning 是否支持推理
 	SupportsToolCall  bool     // supportsToolCall 是否支持工具调用
 	OnlyReasoning     bool     // onlyReasoning 是否纯推理模型
-	MaxAllowedSize    int64    // maxAllowedSize 最大允许上下文（与 maxInputTokens 口径并列，上游各自下发）
-	ReasoningEffort   string   // reasoning.effort 推理模式（与 supportedEfforts 数组不同源）
-	ReasoningSummary  string   // reasoning.summary 推理摘要模式（如 "auto"）
+	MaxAllowedSize     int64    // maxAllowedSize 最大允许上下文（与 maxInputTokens 口径并列，上游各自下发）
+	ReasoningEffort    string   // reasoning.effort 推理模式（与 supportedEfforts 数组不同源）
+	ReasoningSummary   string   // reasoning.summary 推理摘要模式（如 "auto"）
+	CanDisableThinking *bool    // reasoning.canDisableThinking 是否允许关闭思考
 }
 
 // dynModelEntry 上游模型目录（CN /console 与 global /v2 同构）的单条模型解析形态，
@@ -1219,10 +1238,11 @@ type dynModelEntry struct {
 	SupportsTool    bool     `json:"supportsToolCall"`
 	OnlyReasoning   bool     `json:"onlyReasoning"`
 	Reasoning       struct {
-		Effort           string   `json:"effort"`
-		Summary          string   `json:"summary"`
-		DefaultEffort    string   `json:"defaultEffort"`
-		SupportedEfforts []string `json:"supportedEfforts"`
+		Effort             string   `json:"effort"`
+		Summary            string   `json:"summary"`
+		DefaultEffort      string   `json:"defaultEffort"`
+		SupportedEfforts   []string `json:"supportedEfforts"`
+		CanDisableThinking *bool    `json:"canDisableThinking"`
 	} `json:"reasoning"`
 }
 
@@ -1230,24 +1250,25 @@ type dynModelEntry struct {
 // CN FetchModels 与 global 探测共用，杜绝两域映射漂移）。
 func (m dynModelEntry) modelInfo() ModelInfo {
 	return ModelInfo{
-		ID:                m.ID,
-		Name:              m.Name,
-		ContextWindow:     m.MaxInputTokens,
-		MaxTokens:         m.MaxOutputTokens,
-		Efforts:           m.Reasoning.SupportedEfforts,
-		DefaultEffort:     m.Reasoning.DefaultEffort,
-		SupportsImages:    m.SupportsImages,
-		Description:       m.Description,
-		Credits:           m.Credits,
-		Tags:              m.Tags,
-		Vendor:            m.Vendor,
-		IsDefault:         m.IsDefault,
-		SupportsReasoning: m.SupportsReason,
-		SupportsToolCall:  m.SupportsTool,
-		OnlyReasoning:     m.OnlyReasoning,
-		MaxAllowedSize:    m.MaxAllowedSize,
-		ReasoningEffort:   m.Reasoning.Effort,
-		ReasoningSummary:  m.Reasoning.Summary,
+		ID:                 m.ID,
+		Name:               m.Name,
+		ContextWindow:      m.MaxInputTokens,
+		MaxTokens:          m.MaxOutputTokens,
+		Efforts:            m.Reasoning.SupportedEfforts,
+		DefaultEffort:      m.Reasoning.DefaultEffort,
+		SupportsImages:     m.SupportsImages,
+		Description:        m.Description,
+		Credits:            m.Credits,
+		Tags:               m.Tags,
+		Vendor:             m.Vendor,
+		IsDefault:          m.IsDefault,
+		SupportsReasoning:  m.SupportsReason,
+		SupportsToolCall:   m.SupportsTool,
+		OnlyReasoning:      m.OnlyReasoning,
+		MaxAllowedSize:     m.MaxAllowedSize,
+		ReasoningEffort:    m.Reasoning.Effort,
+		ReasoningSummary:   m.Reasoning.Summary,
+		CanDisableThinking: m.Reasoning.CanDisableThinking,
 	}
 }
 

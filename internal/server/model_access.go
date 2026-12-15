@@ -354,7 +354,7 @@ func (h *Handler) isConcreteCandidateAllowedForUser(u *usermgr.User, candidate s
 		return false
 	}
 	realm, bare := resolveModel(clean)
-	if isDshVirtualModel(clean, bare) || isVideoModel(clean) || isVideoModel(bare) {
+	if isDshVirtualModel(clean, bare) || isVideoModel(clean) || isVideoModel(bare) || isImageModel(clean) || isImageModel(bare) {
 		return false
 	}
 	return h.isConcreteModelFree(realm, bare, clean)
@@ -391,9 +391,9 @@ func (h *Handler) isUserModelAllowed(u *usermgr.User, reqModel string) bool {
 		return true
 	}
 
-	// 4. dsh 智能体与视频模型除非管理员显式放行，否则一律禁止
+	// 4. dsh 智能体、视频与生图模型除非管理员显式放行，否则一律禁止
 	realm, bare := h.resolveModelWithAliases(clean)
-	if isDshVirtualModel(clean, bare) || isVideoModel(clean) || isVideoModel(bare) {
+	if isDshVirtualModel(clean, bare) || isVideoModel(clean) || isVideoModel(bare) || isImageModel(clean) || isImageModel(bare) {
 		return false
 	}
 
@@ -505,7 +505,7 @@ func (h *Handler) isModelEntryAllowedForUser(u *usermgr.User, entry map[string]a
 	if mod, _ := entry["modality"].(string); strings.EqualFold(mod, "video") {
 		return matchesAllowedModelList(u.AllowedModels, id)
 	}
-	if isDshVirtualModel(id, stripModelRealmPrefix(id)) || isVideoModel(id) {
+	if isDshVirtualModel(id, stripModelRealmPrefix(id)) || isVideoModel(id) || isImageModel(id) {
 		return matchesAllowedModelList(u.AllowedModels, id)
 	}
 	if ownedBy, _ := entry["owned_by"].(string); ownedBy == "alias" || ownedBy == "custom" {

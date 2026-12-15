@@ -380,6 +380,104 @@ func writeAnthropicError(w http.ResponseWriter, status int, errType, msg string)
 	})
 }
 
+// messagesCountTokensHandler 处理 POST /v1/messages/count_tokens（Claude Code 原生输入 Token 估算端点）。
+func (h *Handler) messagesCountTokensHandler(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body: "+err.Error())
+		return
+	}
+	var req struct {
+		Model    string          `json:"model"`
+		System   json.RawMessage `json:"system,omitempty"`
+		Messages []anthropicMsg  `json:"messages,omitempty"`
+		Tools    json.RawMessage `json:"tools,omitempty"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON: "+err.Error())
+		return
+	}
+	reqUser := requestUser(r)
+	if reqUser != nil && reqUser.IsModelRestricted() {
+		eff := h.normalizeModelForUser(reqUser, req.Model)
+		if !h.isUserModelAllowed(reqUser, eff) {
+			writeAnthropicError(w, http.StatusForbidden, "permission_error", modelAccessDeniedMessage(req.Model))
+			return
+		}
+	}
+
+	var cjkChars, otherChars, imgTokens, overhead int
+	countStr := func(s string) {
+		for _, ch := range s {
+			if ch >= 0x4E00 && ch <= 0x9FFF {
+				cjkChars++
+			} else {
+				otherChars++
+			}
+		}
+	}
+	var countVal func(v any)
+	countVal = func(v any) {
+		switch x := v.(type) {
+		case string:
+			countStr(x)
+		case []any:
+			for _, it := range x {
+				countVal(it)
+			}
+		case map[string]any:
+			tp, _ := x["type"].(string)
+			switch tp {
+			case "image":
+				imgTokens += 1024
+			case "text", "thinking":
+				if t, ok := x["text"].(string); ok {
+					countStr(t)
+				}
+				if t, ok := x["thinking"].(string); ok {
+					countStr(t)
+				}
+			case "tool_use":
+				if n, ok := x["name"].(string); ok {
+					countStr(n)
+				}
+				if b, err := json.Marshal(x["input"]); err == nil {
+					countStr(string(b))
+				}
+			case "tool_result":
+				countVal(x["content"])
+			default:
+				if b, err := json.Marshal(x); err == nil {
+					countStr(string(b))
+				}
+			}
+		}
+	}
+
+	if len(req.System) > 0 {
+		var sysAny any
+		if err := json.Unmarshal(req.System, &sysAny); err == nil {
+			countVal(sysAny)
+		}
+	}
+	for _, m := range req.Messages {
+		overhead += 4
+		var cAny any
+		if err := json.Unmarshal(m.Content, &cAny); err == nil {
+			countVal(cAny)
+		}
+	}
+	if len(req.Tools) > 0 && string(req.Tools) != "null" {
+		countStr(string(req.Tools))
+	}
+
+	total := (cjkChars*3+1)/2 + (otherChars+3)/4 + imgTokens + overhead
+	if total <= 0 && (len(req.Messages) > 0 || len(req.System) > 0) {
+		total = 1
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"input_tokens": total})
+}
+
 // pipeResponseWriter 适配器，用于让 chatCompletions 输出写入 Pipe
 type pipeResponseWriter struct {
 	pipeWriter *io.PipeWriter

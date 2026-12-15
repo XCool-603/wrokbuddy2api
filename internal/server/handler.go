@@ -136,7 +136,7 @@ const wafCooldownBase = 60 * time.Second
 const ServiceName = "workbuddy2api"
 
 // CurrentVersion 当前发布版本
-const CurrentVersion = "v1.2.63"
+const CurrentVersion = "v1.3.0"
 
 // dumpReqMinBytes WB2A_DUMP_REQ 调试落盘的"大请求"固定阈值（4MB）。
 const dumpReqMinBytes = 4 << 20
@@ -227,7 +227,13 @@ func NewHandler(cfg Config) *Handler {
 	h.loadObservedPaidModels()
 	h.initIPWhitelist(cfg)
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
+	h.mux.HandleFunc("POST /v1/responses", h.withAuth(h.responsesHandler))
 	h.mux.HandleFunc("POST /v1/messages", h.withAuth(h.messagesHandler))
+	h.mux.HandleFunc("POST /v1/messages/count_tokens", h.withAuth(h.messagesCountTokensHandler))
+	h.mux.HandleFunc("POST /v1/images/generations", h.withAuth(h.imageGenerations))
+	h.mux.HandleFunc("POST /v2/images/generations", h.withAuth(h.imageGenerations))
+	h.mux.HandleFunc("POST /v1/images/edits", h.withAuth(h.imageEdits))
+	h.mux.HandleFunc("POST /v2/images/edits", h.withAuth(h.imageEdits))
 	h.mux.HandleFunc("POST /v1/videos/generations", h.withAuth(h.videoGenerations))
 	h.mux.HandleFunc("POST /v2/videos/generations", h.withAuth(h.videoGenerations))
 	h.mux.HandleFunc("POST /v1/videos/tasks", h.withAuth(h.videoTasksPost))

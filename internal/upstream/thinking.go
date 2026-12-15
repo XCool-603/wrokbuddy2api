@@ -155,6 +155,21 @@ func backfillReasoningContent(obj map[string]any) {
 // 空串时回退硬编码 defaultDeepSeekEffort（向后兼容）。
 func injectThinking(obj map[string]any, defaultEffort string) {
 	model, _ := obj["model"].(string)
+
+	// 兼容 OpenAI / WorkBuddy CLI 关闭思考传参：reasoning_effort="none"/"disabled"/"off"
+	reqEffort := ""
+	if v, ok := obj["reasoning_effort"].(string); ok {
+		reqEffort = strings.ToLower(strings.TrimSpace(v))
+	} else if v, ok := obj["reasoningEffort"].(string); ok {
+		reqEffort = strings.ToLower(strings.TrimSpace(v))
+	}
+	if reqEffort == "none" || reqEffort == "disabled" || reqEffort == "off" {
+		obj["thinking"] = map[string]any{"type": "disabled"}
+		delete(obj, "reasoning_effort")
+		delete(obj, "reasoningEffort")
+		return
+	}
+
 	if !isDeepSeekModel(model) {
 		return
 	}

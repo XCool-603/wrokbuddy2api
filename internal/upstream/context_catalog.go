@@ -39,26 +39,37 @@ type contextCap struct {
 // （global 侧为同 id 外推）；models.dev = 2026-09-16 收录共识值；估算 = 同族外推。
 var contextCapFallback = map[string]contextCap{
 	// ---- GLM 家族（z-ai）----
-	"glm-5.2":       {context: 1000000, maxOutput: 131072}, // 实测（CN 1M；models.dev 共识 1M/131072）
-	"glm-5.1":       {context: 200000, maxOutput: 131072},  // 实测（CN 200K；models.dev 共识 200K/131072）
-	"glm-5.3":       {context: 1000000, maxOutput: 131072}, // 实测外推 + models.dev 共识 1M/131072
-	"glm-5.3-flash": {context: 1000000, maxOutput: 131072}, // models.dev 共识 1M/131072
-	"glm-5v-turbo":  {context: 200000, maxOutput: 131072},  // 实测（CN 200K；models.dev 共识 200K/131072）
+	"glm-5.2":        {context: 1000000, maxOutput: 131072}, // 实测（CN 1M；models.dev 共识 1M/131072）
+	"glm-5.1":        {context: 200000, maxOutput: 131072},  // 实测（CN 200K；models.dev 共识 200K/131072）
+	"glm-5.0":        {context: 200000, maxOutput: 48000},   // WorkBuddy 5.11.3 product.json
+	"glm-5.0-turbo":  {context: 200000, maxOutput: 48000},   // WorkBuddy 5.11.3 product.json
+	"glm-4.7":        {context: 200000, maxOutput: 48000},   // WorkBuddy 5.11.3 product.json
+	"glm-4.6v":       {context: 128000, maxOutput: 32000},   // WorkBuddy 5.11.3 product.json
+	"glm-5.3":        {context: 1000000, maxOutput: 131072}, // 实测外推 + models.dev 共识 1M/131072
+	"glm-5.3-flash":  {context: 1000000, maxOutput: 131072}, // models.dev 共识 1M/131072
+	"glm-5.3-flashx": {context: 1000000, maxOutput: 131072}, // WorkBuddy 5.11.3 product.json
+	"glm-5v-turbo":   {context: 200000, maxOutput: 131072},  // 实测（CN 200K；models.dev 共识 200K/131072）
 
 	// ---- Kimi 家族（moonshot）----
+	"kimi-k3-2":         {context: 1000000, maxOutput: 32000},  // WorkBuddy 5.11.3 product.json
 	"kimi-k2.7":         {context: 256000, maxOutput: 65536},   // 实测（CN 256K）；输出 65536 为 models.dev kimi-k2.7-code 同族估算
 	"kimi-k2.6":         {context: 256000, maxOutput: 262144},  // 实测（CN 256K）；输出 models.dev 官方 262144
 	"kimi-k2.5":         {context: 164000, maxOutput: 262144},  // 实测（global 侧同 id 外推 164K）；输出 models.dev 共识 262144
 	"kimi-k3":           {context: 1048576, maxOutput: 131072}, // models.dev 官方（moonshotai 1M/128K）
-	"kimi-k2.8-preview": {context: 1048576, maxOutput: 0},      // models.dev（Kimi K2.8 Preview 1M；输出上限未收录，省略）
+	"kimi-k2.8-preview": {context: 1048576, maxOutput: 64000},  // WorkBuddy 5.11.3 product.json (1M/64K)
 
 	// ---- MiniMax / 混元（tencent）----
-	"minimax-m3":   {context: 512000, maxOutput: 512000},  // 实测（CN 512K）；输出 models.dev 共识 512000
-	"hy3":          {context: 192000, maxOutput: 64000},   // 实测（CN 192K/64K，repo hy3 抓取样本同值）
-	"hy3-preview":  {context: 262144, maxOutput: 64000},   // models.dev（共识 262144/64000）
-	"hy4free":       {context: 1000000, maxOutput: 64000}, // 实测混元4免费档同族 1M/64000
-	"hy4-preview":   {context: 1000000, maxOutput: 64000}, // 实测外推 + models.dev（~1M/64000）
-	"hy4-preview-x": {context: 1000000, maxOutput: 64000}, // 实测外推（1M）；输出同族 hy4-preview 估算
+	"minimax-m3":          {context: 512000, maxOutput: 512000},  // 实测（CN 512K）；输出 models.dev 共识 512000
+	"minimax-m3-pay":      {context: 512000, maxOutput: 128000},  // WorkBuddy 5.11.3 product.json
+	"minimax-m2.7":        {context: 200000, maxOutput: 48000},   // WorkBuddy 5.11.3 product.json
+	"hy3":                 {context: 192000, maxOutput: 64000},   // 实测（CN 192K/64K，repo hy3 抓取样本同值）
+	"hy3-x":               {context: 192000, maxOutput: 64000},   // WorkBuddy 5.11.3 product.json
+	"hy3-preview":         {context: 262144, maxOutput: 64000},   // models.dev（共识 262144/64000）
+	"hy4free":             {context: 1000000, maxOutput: 64000},  // 实测混元4免费档同族 1M/64000
+	"hy4-preview":         {context: 1000000, maxOutput: 64000},  // 实测外推 + models.dev（~1M/64000）
+	"hy4-preview-x":       {context: 1000000, maxOutput: 64000},  // 实测外推（1M）；输出同族 hy4-preview 估算
+	"hunyuan-2.0-thinking":{context: 128000, maxOutput: 24000},   // WorkBuddy 5.11.3 product.json
+	"hunyuan-2.0-instruct":{context: 128000, maxOutput: 16000},   // WorkBuddy 5.11.3 product.json
 
 	// ---- DeepSeek 家族 ----
 	"deepseek-v4-pro":     {context: 1000000, maxOutput: 384000}, // 实测（CN 1M；models.dev 共识 1M/384000）

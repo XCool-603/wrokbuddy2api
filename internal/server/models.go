@@ -179,6 +179,9 @@ func applyModelInfoFields(entry map[string]any, mi upstream.ModelInfo) map[strin
 	if mi.ReasoningSummary != "" {
 		entry["reasoning_summary"] = mi.ReasoningSummary
 	}
+	if mi.CanDisableThinking != nil {
+		entry["can_disable_thinking"] = *mi.CanDisableThinking
+	}
 	return entry
 }
 

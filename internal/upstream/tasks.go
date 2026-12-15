@@ -25,7 +25,7 @@ const (
 	marketSkillListPath   = "/v2/operation-platform/market/skill/list"
 	supportScenesPath     = "/console/as/support/scenes?locale=zh-CN"
 	defaultWebBase        = "https://www.workbuddy.cn"
-	desktopUA             = "WorkBuddy/5.9.3 WorkBuddy/5.9.3 CLI/2.137.1"
+	desktopUA             = "WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0"
 	webBrowserUA          = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
 	libraryDocURL         = "https://www.workbuddy.cn/space/d/o0KWYeynteVv06UnAZqIFm"
 )
