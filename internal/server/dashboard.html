@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.1</span>
+              <span id="appVersionText">v1.3.2</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -3023,7 +3023,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
             method: 'POST',
             body: formData
           });
-          const data = await res.json();
+          const rawText = await res.text();
+          let data = {};
+          try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) { data = { error: rawText || ('HTTP ' + res.status) }; }
           if (res.ok && data.success && data.success_count > 0) {
             refreshData(); // 立即刷新，不用等待定时器！
             let msg = `🎉 批量导入成功！解析到 ${data.total} 个凭证，成功载入 ${data.success_count} 个。`;
@@ -3068,7 +3070,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ content: jsonStr, realm: targetRealm })
           });
-          const data = await res.json();
+          const rawText = await res.text();
+          let data = {};
+          try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) { data = { error: rawText || ('HTTP ' + res.status) }; }
           if (res.ok && data.success && data.success_count > 0) {
             refreshData(); // 立即刷新，不用等待定时器！
             let msg = `🎉 导入成功！已成功载入 ${data.success_count} 个账号凭证。`;

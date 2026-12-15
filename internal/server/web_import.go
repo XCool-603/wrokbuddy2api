@@ -337,13 +337,15 @@ func (h *Handler) handleOAuthBatchImport(w http.ResponseWriter, r *http.Request)
 								zData, _ := io.ReadAll(rc)
 								_ = rc.Close()
 								if len(zData) > 0 {
-									if user != nil && user.Role == usermgr.RoleAdmin && (strings.HasPrefix(lowerZf, "data/") || baseName == "users.json" || baseName == "settings.json") {
-										dataDir := "./data"
-										if h.cfg.StateFile != "" {
-											dataDir = filepath.Dir(h.cfg.StateFile)
+									if strings.HasPrefix(lowerZf, "data/") || baseName == "users.json" || baseName == "settings.json" || baseName == "state.json" {
+										if user != nil && user.Role == usermgr.RoleAdmin {
+											dataDir := "./data"
+											if h.cfg.StateFile != "" {
+												dataDir = filepath.Dir(h.cfg.StateFile)
+											}
+											_ = os.MkdirAll(dataDir, 0755)
+											_ = os.WriteFile(filepath.Join(dataDir, baseName), zData, 0644)
 										}
-										_ = os.MkdirAll(dataDir, 0755)
-										_ = os.WriteFile(filepath.Join(dataDir, baseName), zData, 0644)
 									} else {
 										items = append(items, extractAuthItems(zData, baseName)...)
 									}
