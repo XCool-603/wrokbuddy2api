@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log"
@@ -11,12 +12,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"workbuddy2api/internal/sysproc"
 	"workbuddy2api/internal/usermgr"
+)
+
+const (
+	defaultUpdateRepo    = "XCool-603/wrokbuddy2api"
+	githubReleaseAPIURL  = "https://api.github.com/repos/" + defaultUpdateRepo + "/releases/latest"
+	githubReleaseAtomURL = "https://github.com/" + defaultUpdateRepo + "/releases.atom"
+	githubRepoBaseURL    = "https://github.com/" + defaultUpdateRepo
 )
 
 func isDockerEnvironment() bool {
@@ -85,9 +94,218 @@ func findMatchingAsset(assets []releaseAsset, goos, goarch string) (string, int6
 	return fallbackURL, fallbackSize
 }
 
-func fetchLatestRelease() (*githubReleaseResp, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest("GET", "https://api.github.com/repos/XCool-603/wrokbuddy2api/releases/latest", nil)
+func getUpdateMirrors() []string {
+	mirrors := []string{
+		"", // 优先官方直连
+		"https://gh-proxy.com/",
+		"https://ghfast.top/",
+		"https://ghproxy.net/",
+		"https://edgeone.gh-proxy.com/",
+	}
+
+	var customPrefix string
+	if custom := strings.TrimSpace(os.Getenv("GH_PROXY")); custom != "" {
+		customPrefix = custom
+	} else if custom := strings.TrimSpace(os.Getenv("UPDATE_MIRROR")); custom != "" {
+		customPrefix = custom
+	}
+	if customPrefix != "" {
+		if !strings.HasSuffix(customPrefix, "/") {
+			customPrefix += "/"
+		}
+		out := []string{customPrefix}
+		for _, m := range mirrors {
+			if m != customPrefix {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return mirrors
+}
+
+func newUpdateHTTPClient(totalTimeout time.Duration) *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second, // 快速探测，防止国内直连卡死
+		KeepAlive: 30 * time.Second,
+	}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   totalTimeout,
+	}
+}
+
+func parseSemverParts(ver string) ([3]int, string, bool) {
+	raw := strings.TrimSpace(ver)
+	raw = strings.TrimPrefix(strings.TrimPrefix(raw, "v"), "V")
+	if raw == "" {
+		return [3]int{}, "", false
+	}
+	if idx := strings.IndexByte(raw, '+'); idx >= 0 {
+		raw = raw[:idx]
+	}
+	pre := ""
+	if idx := strings.IndexByte(raw, '-'); idx >= 0 {
+		pre = raw[idx+1:]
+		raw = raw[:idx]
+	}
+	segments := strings.Split(raw, ".")
+	if len(segments) == 0 || len(segments) > 4 {
+		return [3]int{}, "", false
+	}
+	var nums [3]int
+	for i := 0; i < 3 && i < len(segments); i++ {
+		n, err := strconv.Atoi(strings.TrimSpace(segments[i]))
+		if err != nil || n < 0 {
+			return [3]int{}, "", false
+		}
+		nums[i] = n
+	}
+	return nums, pre, true
+}
+
+// compareSemverTags 比较两个语义化版本号，a > b 返回 1，a < b 返回 -1，相等返回 0。
+func compareSemverTags(a, b string) int {
+	pa, preA, okA := parseSemverParts(a)
+	pb, preB, okB := parseSemverParts(b)
+	if !okA || !okB {
+		na := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(a), "v"), "V")
+		nb := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(b), "v"), "V")
+		if na == nb {
+			return 0
+		}
+		if na > nb {
+			return 1
+		}
+		return -1
+	}
+	for i := 0; i < 3; i++ {
+		if pa[i] > pb[i] {
+			return 1
+		}
+		if pa[i] < pb[i] {
+			return -1
+		}
+	}
+	if preA == preB {
+		return 0
+	}
+	if preA == "" {
+		return 1
+	}
+	if preB == "" {
+		return -1
+	}
+	if preA > preB {
+		return 1
+	}
+	return -1
+}
+
+type atomFeed struct {
+	Entries []atomEntry `xml:"entry"`
+}
+
+type atomEntry struct {
+	ID      string     `xml:"id"`
+	Title   string     `xml:"title"`
+	Updated string     `xml:"updated"`
+	Links   []atomLink `xml:"link"`
+}
+
+type atomLink struct {
+	Rel  string `xml:"rel,attr"`
+	Href string `xml:"href,attr"`
+}
+
+func extractTagFromAtomEntry(e atomEntry) string {
+	for _, l := range e.Links {
+		if idx := strings.Index(l.Href, "/releases/tag/"); idx >= 0 {
+			tag := strings.TrimSpace(l.Href[idx+len("/releases/tag/"):])
+			tag = strings.TrimSuffix(tag, "/")
+			if tag != "" {
+				return tag
+			}
+		}
+	}
+	title := strings.TrimSpace(e.Title)
+	if _, _, ok := parseSemverParts(title); ok {
+		if !strings.HasPrefix(strings.ToLower(title), "v") {
+			return "v" + title
+		}
+		return title
+	}
+	return ""
+}
+
+func synthesizeReleaseAssets(repoBaseURL, tag string) []releaseAsset {
+	base := strings.TrimRight(repoBaseURL, "/") + "/releases/download/" + tag + "/"
+	names := []string{
+		"workbuddy2api.exe",
+		"workbuddy2api-windows-arm64.exe",
+		"workbuddy2api-linux-amd64",
+		"workbuddy2api-linux-arm64",
+		"workbuddy2api-darwin-amd64",
+		"workbuddy2api-darwin-arm64",
+	}
+	assets := make([]releaseAsset, 0, len(names))
+	for _, name := range names {
+		assets = append(assets, releaseAsset{
+			Name:               name,
+			BrowserDownloadURL: base + name,
+		})
+	}
+	return assets
+}
+
+func parseLatestReleaseFromAtom(xmlData []byte, repoBaseURL string) (*githubReleaseResp, error) {
+	var feed atomFeed
+	if err := xml.Unmarshal(xmlData, &feed); err != nil {
+		return nil, err
+	}
+	var bestTag string
+	var bestEntry atomEntry
+	for _, e := range feed.Entries {
+		tag := extractTagFromAtomEntry(e)
+		if tag == "" {
+			continue
+		}
+		if bestTag == "" || compareSemverTags(tag, bestTag) > 0 {
+			bestTag = tag
+			bestEntry = e
+		}
+	}
+	if bestTag == "" {
+		return nil, fmt.Errorf("Atom feed 中未包含有效 Release 标签")
+	}
+	htmlURL := strings.TrimRight(repoBaseURL, "/") + "/releases/tag/" + bestTag
+	for _, l := range bestEntry.Links {
+		if l.Rel == "alternate" && strings.TrimSpace(l.Href) != "" {
+			htmlURL = strings.TrimSpace(l.Href)
+			break
+		}
+	}
+	return &githubReleaseResp{
+		TagName:     bestTag,
+		Name:        strings.TrimSpace(bestEntry.Title),
+		Body:        "已通过 Release 订阅镜像源检测到最新版本，支持一键自动下载升级。",
+		PublishedAt: strings.TrimSpace(bestEntry.Updated),
+		HTMLURL:     htmlURL,
+		Assets:      synthesizeReleaseAssets(repoBaseURL, bestTag),
+	}, nil
+}
+
+func doFetchReleaseAPI(client *http.Client, targetURL string) (*githubReleaseResp, error) {
+	req, err := http.NewRequest("GET", targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -101,14 +319,93 @@ func fetchLatestRelease() (*githubReleaseResp, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API returned status %d", resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
 	var rel githubReleaseResp
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(rel.TagName) == "" {
+		return nil, fmt.Errorf("响应缺少 tag_name")
+	}
 	return &rel, nil
+}
+
+func doFetchReleaseAtom(client *http.Client, targetURL, repoBaseURL string) (*githubReleaseResp, error) {
+	req, err := http.NewRequest("GET", targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "workbuddy2api-updater")
+	req.Header.Set("Accept", "application/atom+xml, application/xml, text/xml")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, err
+	}
+	return parseLatestReleaseFromAtom(body, repoBaseURL)
+}
+
+func fetchLatestReleaseWithOptions(client *http.Client, apiURL, atomURL, repoBaseURL string, mirrors []string) (*githubReleaseResp, error) {
+	var errs []string
+	directNetFailed := false
+
+	// 第一阶段：优先探测 GitHub Releases JSON API（可拿到完整 Release Notes 与资产大小）
+	for _, prefix := range mirrors {
+		if strings.Contains(prefix, "ghfast.top") || strings.Contains(prefix, "ghproxy.net") || strings.Contains(prefix, "edgeone.gh-proxy.com") {
+			continue
+		}
+		targetURL := apiURL
+		sourceDesc := "GitHub API 直连"
+		if prefix != "" {
+			targetURL = prefix + apiURL
+			sourceDesc = "API 镜像 (" + prefix + ")"
+		}
+		rel, err := doFetchReleaseAPI(client, targetURL)
+		if err == nil {
+			return rel, nil
+		}
+		if prefix == "" {
+			directNetFailed = true
+		}
+		errs = append(errs, fmt.Sprintf("%s: %v", sourceDesc, err))
+	}
+
+	// 第二阶段：回退到 releases.atom 订阅源（国内 gh-proxy 等镜像稳定返回 200）
+	for _, prefix := range mirrors {
+		if prefix == "" && directNetFailed {
+			continue
+		}
+		targetURL := atomURL
+		sourceDesc := "Releases Atom 直连"
+		if prefix != "" {
+			targetURL = prefix + atomURL
+			sourceDesc = "Atom 镜像 (" + prefix + ")"
+		}
+		rel, err := doFetchReleaseAtom(client, targetURL, repoBaseURL)
+		if err == nil {
+			return rel, nil
+		}
+		errs = append(errs, fmt.Sprintf("%s: %v", sourceDesc, err))
+	}
+
+	return nil, fmt.Errorf("所有版本探测源均失败: %s", strings.Join(errs, "; "))
+}
+
+func fetchLatestRelease() (*githubReleaseResp, error) {
+	client := newUpdateHTTPClient(8 * time.Second)
+	return fetchLatestReleaseWithOptions(client, githubReleaseAPIURL, githubReleaseAtomURL, githubRepoBaseURL, getUpdateMirrors())
 }
 
 func (h *Handler) handleSystemUpdateCheck(w http.ResponseWriter, r *http.Request) {
@@ -123,10 +420,7 @@ func (h *Handler) handleSystemUpdateCheck(w http.ResponseWriter, r *http.Request
 	}
 
 	latestTag := strings.TrimSpace(rel.TagName)
-	hasUpdate := false
-	if latestTag != "" && latestTag != CurrentVersion {
-		hasUpdate = true
-	}
+	hasUpdate := latestTag != "" && compareSemverTags(latestTag, CurrentVersion) > 0
 
 	downloadURL, assetSize := findMatchingAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
 
@@ -146,46 +440,11 @@ func (h *Handler) handleSystemUpdateCheck(w http.ResponseWriter, r *http.Request
 
 var updateLock sync.Mutex
 
-// downloadAssetWithFallback 下载更新包，采用 10 秒快速探测 + 国内多镜像自动回退机制。
+// downloadAssetWithFallback 下载更新包，采用 5 秒快速探测 + 国内多镜像自动回退机制。
 // 优先直连官方源，若遇国内 GFW 网络屏蔽 (i/o timeout / connection refused) 则自动无缝切换至国内高速加速镜像。
 func downloadAssetWithFallback(rawURL string) (*http.Response, string, error) {
-	mirrors := []string{
-		"", // 优先官方直连
-		"https://ghfast.top/",
-		"https://ghproxy.net/",
-		"https://gh-proxy.com/",
-	}
-
-	// 支持环境变量 GH_PROXY / UPDATE_MIRROR 自定义镜像
-	if custom := strings.TrimSpace(os.Getenv("GH_PROXY")); custom != "" {
-		if !strings.HasSuffix(custom, "/") {
-			custom += "/"
-		}
-		mirrors = append([]string{custom}, mirrors...)
-	} else if custom := strings.TrimSpace(os.Getenv("UPDATE_MIRROR")); custom != "" {
-		if !strings.HasSuffix(custom, "/") {
-			custom += "/"
-		}
-		mirrors = append([]string{custom}, mirrors...)
-	}
-
-	dialer := &net.Dialer{
-		Timeout:   10 * time.Second, // 连接超时设为 10 秒，防止直连超时卡死数分钟
-		KeepAlive: 30 * time.Second,
-	}
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          10,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-	}
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   10 * time.Minute,
-	}
+	mirrors := getUpdateMirrors()
+	client := newUpdateHTTPClient(10 * time.Minute)
 
 	var errs []string
 	for _, prefix := range mirrors {

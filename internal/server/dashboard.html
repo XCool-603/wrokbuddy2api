@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.4</span>
+              <span id="appVersionText">v1.3.5</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -5472,8 +5472,8 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           document.getElementById('updateStateChecking').classList.add('hidden');
           document.getElementById('updateStateResult').classList.remove('hidden');
 
-          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.0.6';
-          document.getElementById('updateModalLatestVer').innerText = data.latest_version || data.current_version;
+          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.5';
+          document.getElementById('updateModalLatestVer').innerText = data.latest_version || (data.error ? '获取失败' : data.current_version);
 
           const badge = document.getElementById('updateStatusBadge');
           const notesBox = document.getElementById('updateNotesBox');
@@ -5499,8 +5499,8 @@ eyJhbGciOi...----refresh_token_here'></textarea>
               dockerTip.classList.add('hidden');
             }
           } else {
-            badge.className = 'text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
-            badge.innerText = '当前已是最新版';
+            badge.className = (data.error || data.success === false) ? 'text-xs font-semibold px-3 py-1 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+            badge.innerText = (data.error || data.success === false) ? '检查失败' : '当前已是最新版';
             notesBox.classList.add('hidden');
             dockerTip.classList.add('hidden');
             btnDo.classList.add('hidden');
