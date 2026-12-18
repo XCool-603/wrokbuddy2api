@@ -480,7 +480,9 @@ func TestAutoFreeDoesNotCrossFailoverToPaidCN(t *testing.T) {
 	gl1.SetRealm("global")
 	p.Add(cn1)
 	p.Add(gl1)
-	p.CooldownSoftForModel("gl1", time.Minute, time.Now().Add(10*time.Minute), "deepseek-v4.1-flash", "6004")
+	for _, fm := range []string{"deepseek-v4.1-flash", "hy4flash-free", "quick-answer", "hy4free", "hy3"} {
+		p.CooldownSoftForModel("gl1", time.Minute, time.Now().Add(10*time.Minute), fm, "6004")
+	}
 
 	h := NewHandler(Config{
 		Pool:          p,
@@ -493,9 +495,24 @@ func TestAutoFreeDoesNotCrossFailoverToPaidCN(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.chatCompletions(w, req)
 	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK from cn:hy3 fallback, got %d: %s", w.Code, w.Body.String())
+		t.Fatalf("expected 200 OK from cn free fallback, got %d: %s", w.Code, w.Body.String())
 	}
-	if len(cnModels) != 1 || cnModels[0] != "hy3" {
-		t.Fatalf("expected CN to receive only hy3, got %v", cnModels)
+	if len(cnModels) != 1 || (cnModels[0] != "hy3" && cnModels[0] != "hy4flash-free" && cnModels[0] != "hy4free") {
+		t.Fatalf("expected CN to receive only free CN model, got %v", cnModels)
+	}
+}
+
+func TestBareDeepSeekV41FlashPrefersFreeGlobal(t *testing.T) {
+	p := pool.New("")
+	cn1 := &auth.Auth{UID: "cn1", AccessToken: "at-cn1", Domain: "www.codebuddy.cn", ExpiresAt: 9999999999}
+	gl1 := &auth.Auth{UID: "gl1", AccessToken: "at-gl1", Domain: "www.workbuddy.ai", ExpiresAt: 9999999999}
+	gl1.SetRealm("global")
+	p.Add(cn1)
+	p.Add(gl1)
+
+	h := NewHandler(Config{Pool: p, GlobalEnabled: true})
+	cands := h.ResolveModelCandidates("deepseek-v4.1-flash")
+	if len(cands) == 0 || cands[0] != "global:deepseek-v4.1-flash" {
+		t.Fatalf("expected bare deepseek-v4.1-flash to prefer free global:deepseek-v4.1-flash, got %v", cands)
 	}
 }

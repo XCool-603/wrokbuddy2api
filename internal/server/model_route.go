@@ -142,30 +142,54 @@ func (h *Handler) GetFreeModelCandidates() []string {
 	// 2. 从动态拉取的上游模型中，自动提取所有真实 0 算力免费模型（自动剔除已知或实测扣费的模型）
 	if h != nil {
 		dynamicCN := h.fetchDynamicModels()
+		cnPaidInCatalog := make(map[string]bool)
 		for _, mi := range dynamicCN {
-			if IsFreeCredits(mi.Credits) && !h.isPaidModelOverride("cn:"+mi.ID) && !h.isPaidModelOverride(mi.ID) {
-				poolList = append(poolList, "cn:"+mi.ID, mi.ID)
+			if IsFreeCredits(mi.Credits) && !h.isPaidModelOverride("cn:"+mi.ID) {
+				poolList = append(poolList, "cn:"+mi.ID)
+			} else if mi.Credits != "" && !IsFreeCredits(mi.Credits) {
+				cnPaidInCatalog[strings.ToLower(mi.ID)] = true
 			}
 		}
+		globalPaidInCatalog := make(map[string]bool)
 		if h.cfg.GlobalEnabled && h.cfg.Upstream != nil {
 			_, globalAccount := h.fetchGlobalModels()
 			if globalAccount != nil {
 				globalInfos := h.cfg.Upstream.FetchGlobalModelInfos(globalAccount)
 				for _, mi := range globalInfos {
-					if IsFreeCredits(mi.Credits) && !h.isPaidModelOverride("global:"+mi.ID) && !h.isPaidModelOverride(mi.ID) {
-						poolList = append(poolList, "global:"+mi.ID, mi.ID)
+					if IsFreeCredits(mi.Credits) && !h.isPaidModelOverride("global:"+mi.ID) {
+						poolList = append(poolList, "global:"+mi.ID)
+					} else if mi.Credits != "" && !IsFreeCredits(mi.Credits) {
+						globalPaidInCatalog[strings.ToLower(mi.ID)] = true
 					}
 				}
 			}
 		}
+		// 如果本地配置或默认列表中的候选已在实时目录明确标价收费，直接过滤剔除
+		if len(cnPaidInCatalog) > 0 || len(globalPaidInCatalog) > 0 {
+			filteredPool := make([]string, 0, len(poolList))
+			for _, m := range poolList {
+				r, b := resolveModel(m)
+				lb := strings.ToLower(strings.TrimSpace(b))
+				if r == "global" && globalPaidInCatalog[lb] {
+					continue
+				}
+				if r == "cn" && cnPaidInCatalog[lb] {
+					continue
+				}
+				filteredPool = append(filteredPool, m)
+			}
+			poolList = filteredPool
+		}
 	}
 
-	// 3. 兜底内置真实 0 算力免费模型（含国际版免费 deepseek-v4.1-flash / -sg 与两域混元免费；绝不回退到 CN 收费版 deepseek-v4.1-flash）
+	// 3. 兜底内置真实 0 算力免费模型（优先实时真免费模型；绝不纳入已调价收费的 deepseek-v4.1-flash-sg 与 CN 收费模型）
 	builtinDefaults := []string{
+		"global:deepseek-v4.1-flash",
+		"global:hy4flash-free",
+		"cn:hy4flash-free",
+		"global:quick-answer",
 		"global:hy4free",
 		"cn:hy4free",
-		"global:deepseek-v4.1-flash",
-		"global:deepseek-v4.1-flash-sg",
 		"global:hy3",
 		"cn:hy3",
 	}
@@ -410,13 +434,23 @@ func (h *Handler) ResolveModelCandidates(model string) []string {
 	}
 
 	var cands []string
+	// 若客户端传裸名（如 deepseek-v4.1-flash，未显式带 cn: 前缀），且该模型在国内版收费而国际版免费，
+	// 当池中有可用国际版账号时，优先走免费域 global，避免一上来就烧国内版收费积分。
+	if !strings.HasPrefix(strings.ToLower(clean), "cn:") && realm == "cn" &&
+		isBuiltinPaidModelOverrideForRealm("cn", bare) &&
+		h != nil && h.isConcreteModelFree("global", bare, "global:"+bare) && h.cfg.Pool != nil {
+		totalGL, _, _, _, _ := h.cfg.Pool.CountsDetailedForRealm("global")
+		if totalGL > 0 {
+			cands = append(cands, "global:"+bare)
+		}
+	}
 	cands = append(cands, full)
 
-	// 若请求带明确域前缀且该域在池中有账号配置，当该域故障或全死时，自动生成对端等价模型作为后备候选进行补位
+	// 若请求带明确域前缀且该域在池中有账号配置，当该域故障或全死时，按规则决定是否跨区补位
 	if h != nil && h.cfg.Pool != nil {
 		totalInRealm, _, _, _, _ := h.cfg.Pool.CountsDetailedForRealm(realm)
 		if totalInRealm > 0 {
-			if realm == "global" {
+			if realm == "global" && !strings.HasSuffix(strings.ToLower(bare), "-sg") && !h.isFreeTierModel("global", bare, full) {
 				cands = append(cands, "cn:"+bare, bare)
 			} else if realm == "cn" && strings.HasPrefix(clean, "cn:") {
 				cands = append(cands, "global:"+bare, bare)

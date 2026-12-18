@@ -136,7 +136,7 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		"allow_shared_pool": true,
 		"api_only": true,
 		"daily_limit": 100,
-		"rpm": 30
+		"rpm": 100
 	}`
 	createReq := httptest.NewRequest(http.MethodPost, "/ui/admin/user/create", strings.NewReader(createPayload))
 	createReq.AddCookie(adminCookie)
@@ -231,9 +231,9 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		t.Fatalf("/v1/videos/generations should return 403 for restricted user, got %d: %s", vidW.Code, vidW.Body.String())
 	}
 
-	// 4. 验证允许免费模型、auto-free（且即使未传 model 或传 auto 也不会落到 deepseek-v4.1-flash）和显式允许的模型
+	// 4. 验证允许免费模型、auto-free（且即使未传 model 或传 auto 也不会落到收费模型）和显式允许的模型；已调价收费的 global:deepseek-v4.1-flash-sg 在 free_only 下必须被拦截
 	upstreamModels = nil
-	for _, m := range []string{"auto-free", "", "auto", "cn:hy4free", "cn:glm-5", "global:claude-4.5-sonnet", "global:deepseek-v4.1-flash", "global:deepseek-v4.1-flash-sg"} {
+	for _, m := range []string{"auto-free", "", "auto", "cn:hy4free", "cn:hy4flash-free", "global:quick-answer", "cn:glm-5", "global:claude-4.5-sonnet", "global:deepseek-v4.1-flash"} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"`+m+`","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+guestKey)
 		w := httptest.NewRecorder()
@@ -241,6 +241,13 @@ func TestRestrictedUserModelPermissionsAndSharePool(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("allowed model %q should succeed via shared pool, got %d: %s", m, w.Code, w.Body.String())
 		}
+	}
+	sgDenyReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"global:deepseek-v4.1-flash-sg","stream":false,"messages":[{"role":"user","content":"hi"}]}`))
+	sgDenyReq.Header.Set("Authorization", "Bearer "+guestKey)
+	sgDenyW := httptest.NewRecorder()
+	h.ServeHTTP(sgDenyW, sgDenyReq)
+	if sgDenyW.Code != http.StatusForbidden {
+		t.Fatalf("paid global:deepseek-v4.1-flash-sg should return 403 for free_only user, got %d: %s", sgDenyW.Code, sgDenyW.Body.String())
 	}
 	for _, called := range upstreamModels {
 		if strings.EqualFold(called, "glm-4-flash") {

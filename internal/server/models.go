@@ -82,10 +82,29 @@ func (h *Handler) isFreeTierModel(realm, bareModel, reqModel string) bool {
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(bareModel)), "-sg") && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(reqModel)), "cn:") {
 		checkRealm = "global"
 	}
-	if isBuiltinPaidModelOverrideForRealm(checkRealm, bareModel) {
+	if h != nil && (h.isPaidModelOverride(checkRealm+":"+bareModel) || (strings.Contains(reqModel, ":") && h.isPaidModelOverride(reqModel))) {
 		return false
 	}
-	if h != nil && (h.isPaidModelOverride(checkRealm+":"+bareModel) || (strings.Contains(reqModel, ":") && h.isPaidModelOverride(reqModel))) {
+	if h != nil && strings.TrimSpace(bareModel) != "" {
+		if checkRealm == "global" && h.cfg.Upstream != nil {
+			for _, mi := range h.cfg.Upstream.GlobalModelInfosSnapshot() {
+				if strings.EqualFold(mi.ID, bareModel) && mi.Credits != "" {
+					return IsFreeCredits(mi.Credits)
+				}
+			}
+		}
+		if checkRealm == "cn" {
+			dynamicModelsCache.RLock()
+			cached := dynamicModelsCache.ids
+			dynamicModelsCache.RUnlock()
+			for _, mi := range cached {
+				if strings.EqualFold(mi.ID, bareModel) && mi.Credits != "" {
+					return IsFreeCredits(mi.Credits)
+				}
+			}
+		}
+	}
+	if isBuiltinPaidModelOverrideForRealm(checkRealm, bareModel) {
 		return false
 	}
 	if isBuiltinZeroCreditModelForRealm(checkRealm, bareModel) {
@@ -93,34 +112,36 @@ func (h *Handler) isFreeTierModel(realm, bareModel, reqModel string) bool {
 	}
 	if h != nil {
 		for _, m := range h.cfg.FreeModels {
-			_, fb := resolveModel(m)
-			if strings.EqualFold(fb, bareModel) || strings.EqualFold(m, reqModel) {
+			mr, fb := resolveModel(m)
+			if (strings.EqualFold(fb, bareModel) && (!strings.Contains(m, ":") || mr == checkRealm)) || strings.EqualFold(m, reqModel) {
 				return true
 			}
 		}
 		if h.cfg.ModelRoutes != nil {
 			for _, key := range []string{"auto-free", "free"} {
 				for _, m := range h.cfg.ModelRoutes[key] {
-					_, fb := resolveModel(m)
-					if strings.EqualFold(fb, bareModel) || strings.EqualFold(m, reqModel) {
+					mr, fb := resolveModel(m)
+					if (strings.EqualFold(fb, bareModel) && (!strings.Contains(m, ":") || mr == checkRealm)) || strings.EqualFold(m, reqModel) {
 						return true
 					}
 				}
 			}
 		}
-		if realm == "global" && h.cfg.Upstream != nil {
+		if checkRealm == "global" && h.cfg.Upstream != nil {
 			for _, mi := range h.cfg.Upstream.GlobalModelInfosSnapshot() {
 				if strings.EqualFold(mi.ID, bareModel) && IsFreeCredits(mi.Credits) {
 					return true
 				}
 			}
 		}
-		dynamicModelsCache.RLock()
-		cached := dynamicModelsCache.ids
-		dynamicModelsCache.RUnlock()
-		for _, mi := range cached {
-			if strings.EqualFold(mi.ID, bareModel) && IsFreeCredits(mi.Credits) {
-				return true
+		if checkRealm == "" || checkRealm == "cn" {
+			dynamicModelsCache.RLock()
+			cached := dynamicModelsCache.ids
+			dynamicModelsCache.RUnlock()
+			for _, mi := range cached {
+				if strings.EqualFold(mi.ID, bareModel) && IsFreeCredits(mi.Credits) {
+					return true
+				}
 			}
 		}
 	}

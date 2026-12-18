@@ -30,15 +30,19 @@ func normalizePaidCheckRealmAndBare(modelID string) (realm string, bare string, 
 }
 
 // isBuiltinPaidModelOverrideForRealm 按接入域(cn/global)区分判定模型是否已调价收费：
-// 国际版 (global) deepseek-v4.1-flash / deepseek-v4.1-flash-sg 现为官方 0 算力免费模型；
-// 国内版 (cn) 及未指定前缀（默认走 cn）的 deepseek-v4.1-flash、deepseek-v4-flash、glm-4-flash 等仍为收费模型。
+// 国际版 (global) 非 -sg 的 deepseek-v4.1-flash 现为官方 0 算力免费模型；
+// 国际版 SG 节点 deepseek-v4.1-flash-sg（自 2026-12-17 起调价为 x0.11）、国内版 (cn) 及未指定前缀的
+// deepseek-v4.1-flash、deepseek-v4-flash、glm-4-flash 等均为收费模型。
 func isBuiltinPaidModelOverrideForRealm(realm, bareModel string) bool {
 	r := strings.ToLower(strings.TrimSpace(realm))
 	b := strings.ToLower(strings.TrimSpace(stripModelRealmPrefix(bareModel)))
 	if b == "" {
 		return false
 	}
-	if r == "global" || strings.HasSuffix(b, "-sg") {
+	if b == "deepseek-v4.1-flash-sg" {
+		return true
+	}
+	if r == "global" {
 		return false
 	}
 	switch b {
@@ -203,18 +207,17 @@ func effectiveVideoReqOwner(r *http.Request) string {
 }
 
 // isBuiltinZeroCreditModelForRealm 按域识别官方明确 0 算力（x0.00）的内置免费模型：
-// 混元免费系列两域均免费；deepseek-v4.1-flash / deepseek-v4.1-flash-sg 仅国际版 (global) 免费。
+// 混元免费系列两域均免费；deepseek-v4.1-flash（非 -sg）与 quick-answer 仅国际版 (global) 免费。
 func isBuiltinZeroCreditModelForRealm(realm, modelID string) bool {
 	r := strings.ToLower(strings.TrimSpace(realm))
 	s := strings.ToLower(strings.TrimSpace(stripModelRealmPrefix(modelID)))
 	switch s {
-	case "hy4free", "hy4-free", "hunyuan-free", "hunyuan4-free", "hy4", "hy4free-preview",
+	case "hy4flash-free",
+		"hy4free", "hy4-free", "hunyuan-free", "hunyuan4-free", "hy4", "hy4free-preview",
 		"hy3", "hy3free", "hy3-free", "hunyuan3-free", "hy3-preview",
 		"hy4flash-exp1", "hy4flash-exp2", "hy4flash-exp3", "hy4flash-exp4":
 		return true
-	case "deepseek-v4.1-flash-sg":
-		return r == "" || r == "global"
-	case "deepseek-v4.1-flash":
+	case "deepseek-v4.1-flash", "quick-answer":
 		return r == "global"
 	}
 	return false
@@ -244,10 +247,29 @@ func (h *Handler) isConcreteModelFree(realm, bareModel, rawModel string) bool {
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(bareModel)), "-sg") && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawModel)), "cn:") {
 		checkRealm = "global"
 	}
-	if isBuiltinPaidModelOverrideForRealm(checkRealm, bareModel) {
+	if h != nil && (h.isPaidModelOverride(checkRealm+":"+bareModel) || (strings.Contains(rawModel, ":") && h.isPaidModelOverride(rawModel))) {
 		return false
 	}
-	if h != nil && (h.isPaidModelOverride(checkRealm+":"+bareModel) || (strings.Contains(rawModel, ":") && h.isPaidModelOverride(rawModel))) {
+	if h != nil && strings.TrimSpace(bareModel) != "" {
+		if checkRealm == "global" && h.cfg.Upstream != nil {
+			for _, mi := range h.cfg.Upstream.GlobalModelInfosSnapshot() {
+				if strings.EqualFold(mi.ID, bareModel) && mi.Credits != "" {
+					return IsFreeCredits(mi.Credits)
+				}
+			}
+		}
+		if checkRealm == "cn" {
+			dynamicModelsCache.RLock()
+			cached := dynamicModelsCache.ids
+			dynamicModelsCache.RUnlock()
+			for _, mi := range cached {
+				if strings.EqualFold(mi.ID, bareModel) && mi.Credits != "" {
+					return IsFreeCredits(mi.Credits)
+				}
+			}
+		}
+	}
+	if isBuiltinPaidModelOverrideForRealm(checkRealm, bareModel) {
 		return false
 	}
 	if isBuiltinZeroCreditModelForRealm(checkRealm, bareModel) {
