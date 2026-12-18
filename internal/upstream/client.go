@@ -1567,6 +1567,8 @@ type CreditBuckets struct {
 	Stable int64
 	// EarliestExpireAt 快过期积分中最早的到期时刻（零值表示无有效到期时刻）。
 	EarliestExpireAt time.Time
+	// NextExpireAt 全量未过期有效积分包（包含超过 7 天窗口但仍有限期）的最早到期时刻。
+	NextExpireAt time.Time
 }
 
 // Total 返回两桶合计可用积分（= UserResource 的 remain 口径）。
@@ -1615,8 +1617,11 @@ func (c *Client) UserResourceDetailed(a *auth.Auth, soon time.Duration) (remain 
 			continue
 		}
 		remain += r
-		// 分桶：仅 soon>0 且能解析出有效到期时间、且确实在窗口内 → Expiring。
+		// 记录全量有限到期时间（即便 > soon，也按到期先后优先消耗）
 		if soon > 0 && r > 0 && hasEnd && acct.Status != 3 {
+			if buckets.NextExpireAt.IsZero() || parsedEnd.Before(buckets.NextExpireAt) {
+				buckets.NextExpireAt = parsedEnd
+			}
 			if !parsedEnd.After(now.Add(soon)) {
 				buckets.Expiring += r
 				if buckets.EarliestExpireAt.IsZero() || parsedEnd.Before(buckets.EarliestExpireAt) {
@@ -1793,6 +1798,7 @@ type CreditBreakdown struct {
 	PurchasedRemain  float64            `json:"purchased_remain"`
 	ExpiringRemain   float64            `json:"expiring_remain"`
 	EarliestExpireAt time.Time          `json:"earliest_expire_at,omitempty"`
+	NextExpireAt     time.Time          `json:"next_expire_at,omitempty"`
 	TotalDosage      int64              `json:"total_dosage,omitempty"`
 	PackCount        int                `json:"pack_count"`
 	ActivePackCount  int                `json:"active_pack_count"`
@@ -1884,9 +1890,11 @@ func (c *Client) UserResourceBreakdown(a *auth.Auth, soon time.Duration) (Credit
 			if t, perr := time.ParseInLocation(packageEndLayout, strings.TrimSpace(p.CycleEndTime), softRateResetLoc); perr == nil {
 				if t.Before(now.Add(-time.Minute)) {
 					isActive = false
-				} else if soon > 0 && isActive && !t.After(cutoff) {
-					expiringSoon = true
+				} else if soon > 0 && isActive {
 					expireAt = t
+					if !t.After(cutoff) {
+						expiringSoon = true
+					}
 				}
 			}
 		}
@@ -1905,6 +1913,11 @@ func (c *Client) UserResourceBreakdown(a *auth.Auth, soon time.Duration) (Credit
 				bd.BonusRemain += remain
 			default:
 				bd.PurchasedRemain += remain
+			}
+			if !expireAt.IsZero() {
+				if bd.NextExpireAt.IsZero() || expireAt.Before(bd.NextExpireAt) {
+					bd.NextExpireAt = expireAt
+				}
 			}
 			if expiringSoon {
 				bd.ExpiringRemain += remain

@@ -367,16 +367,87 @@ func (h *Handler) ResolveHunyuanFreeCandidates(model string) []string {
 	return nil
 }
 
+// GetPaidFallbackCandidates 返回低倍率付费/国内兜底候选模型列表（仅当全部免费模型均不可用时才使用）。
+func (h *Handler) GetPaidFallbackCandidates() []string {
+	defaults := []string{
+		"global:hy4flash",
+		"cn:hy4flash",
+		"cn:hunyuan-2.0-thinking",
+		"global:gpt-6-luna",
+		"global:glm-5.3-flash",
+		"cn:glm-5.3-flash",
+		"global:minimax-m3.1-flash",
+		"cn:minimax-m3.1-flash",
+		"global:deepseek-v4.1-flash-sg",
+		"cn:deepseek-v4.1-flash",
+		"cn:hy4std",
+		"global:hy4std",
+	}
+	return h.SortCandidatesByHealth(defaults)
+}
+
+func (h *Handler) partitionCandidatesByHealth(candidates []string) (healthy []string, rest []string) {
+	seen := make(map[string]bool)
+	for _, m := range candidates {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		if h != nil && h.modelBreaker != nil && h.modelBreaker.IsCooling(m) {
+			rest = append(rest, m)
+			continue
+		}
+		realm, bare := resolveModel(m)
+		hasAccount := false
+		if h != nil && h.cfg.Pool != nil {
+			uids := h.cfg.Pool.AvailableUIDsForModelRealm(bare, realm)
+			if len(uids) > 0 {
+				hasAccount = true
+			}
+		}
+		if hasAccount {
+			healthy = append(healthy, m)
+		} else {
+			rest = append(rest, m)
+		}
+	}
+	return healthy, rest
+}
+
+// combineFreeAndPaidCandidates 严格按「健康免费 -> 健康付费/国内兜底 -> 冷却免费 -> 冷却付费」排序，
+// 确保只要还有任何一个免费模型可用就绝对先白嫖；只有全部免费模型都不可用时，才自动回落到收费和国内路线。
+func (h *Handler) combineFreeAndPaidCandidates(freeCands, paidCands []string) []string {
+	freeHealthy, freeRest := h.partitionCandidatesByHealth(freeCands)
+	paidHealthy, paidRest := h.partitionCandidatesByHealth(paidCands)
+	ordered := make([]string, 0, len(freeCands)+len(paidCands))
+	ordered = append(ordered, freeHealthy...)
+	ordered = append(ordered, paidHealthy...)
+	ordered = append(ordered, freeRest...)
+	ordered = append(ordered, paidRest...)
+	seen := make(map[string]bool, len(ordered))
+	deduped := make([]string, 0, len(ordered))
+	for _, m := range ordered {
+		if m != "" && !seen[m] {
+			seen[m] = true
+			deduped = append(deduped, m)
+		}
+	}
+	return deduped
+}
+
 // ResolveModelCandidates 解析客户端请求的模型名，若命中路由组或别名列表，返回有序的候选模型切片。
 func (h *Handler) ResolveModelCandidates(model string) []string {
 	clean := strings.TrimSpace(model)
-	if clean == "" {
+	lowerClean := strings.ToLower(clean)
+	if clean == "" && (h == nil || !h.cfg.AutoFreeEnabled) {
 		return []string{"deepseek-v4.1-flash"}
 	}
 
-	// 1. 命中内置免费模型别名 -> 自动返回动态免费模型候选池
-	if IsFreeRouteAlias(clean) {
-		return h.GetFreeModelCandidates()
+	// 1. 命中内置免费模型别名，或启用 AutoFree 时的通用 auto/default-model/空模型 ->
+	//    免费模型全部优先；只有免费都不可用时才回落低倍率收费与国内路线。
+	if IsFreeRouteAlias(clean) || (h != nil && h.cfg.AutoFreeEnabled && (lowerClean == "" || lowerClean == "auto" || lowerClean == "default-model")) {
+		return h.combineFreeAndPaidCandidates(h.GetFreeModelCandidates(), h.GetPaidFallbackCandidates())
 	}
 
 	// 1.5 命中混元专属免费模型别名 -> 返回带跨域健康排序的混元候选池
@@ -431,6 +502,17 @@ func (h *Handler) ResolveModelCandidates(model string) []string {
 	full := bare
 	if realm != "" {
 		full = realm + ":" + bare
+	}
+
+	// 裸模型 deepseek-v4.1-flash：国际版免费 x0.00，国内版 & -sg 收费 x0.11
+	// 若国际版免费可用先走国际版免费；若不可用才降级到 -sg / 国内收费路线（按过期时间优先消耗）。
+	if !strings.HasPrefix(lowerClean, "cn:") && !strings.HasPrefix(lowerClean, "global:") && bare == "deepseek-v4.1-flash" {
+		if h != nil && h.isConcreteModelFree("global", bare, "global:"+bare) {
+			return h.combineFreeAndPaidCandidates(
+				[]string{"global:deepseek-v4.1-flash"},
+				[]string{"global:deepseek-v4.1-flash-sg", "cn:deepseek-v4.1-flash"},
+			)
+		}
 	}
 
 	var cands []string

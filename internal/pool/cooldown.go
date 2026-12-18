@@ -33,6 +33,12 @@ func (p *Pool) SetCreditsDetailed(uid string, credits, expiring int64) {
 // SetCreditsWithExpiry 更新账号余额总量、快过期积分子集以及最早快过期截止时刻。
 // expiring 会被钳到 [0, credits]；expiring<=0 时同步清空截止时刻。
 func (p *Pool) SetCreditsWithExpiry(uid string, credits, expiring int64, earliestExpireAt time.Time) {
+	p.SetCreditsWithBuckets(uid, credits, expiring, earliestExpireAt, earliestExpireAt)
+}
+
+// SetCreditsWithBuckets 在保持 CreditsExpiring/CreditsExpiringAt 原口径的同时，额外记录
+// 任意有限到期包（即便超出 7 天窗）的最早到期时间 nextExpireAt，用于全周期按过期先后排序。
+func (p *Pool) SetCreditsWithBuckets(uid string, credits, expiring int64, earliestExpireAt, nextExpireAt time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e := p.entryLocked(uid); e != nil {
@@ -48,6 +54,15 @@ func (p *Pool) SetCreditsWithExpiry(uid string, credits, expiring int64, earlies
 			e.creditsExpiringAt = time.Time{}
 		} else {
 			e.creditsExpiringAt = earliestExpireAt
+		}
+		if credits <= 0 {
+			e.nextExpireAt = time.Time{}
+		} else if !nextExpireAt.IsZero() {
+			e.nextExpireAt = nextExpireAt
+		} else if expiring > 0 && !earliestExpireAt.IsZero() {
+			e.nextExpireAt = earliestExpireAt
+		} else {
+			e.nextExpireAt = time.Time{}
 		}
 		p.dirty.Store(true)
 	}

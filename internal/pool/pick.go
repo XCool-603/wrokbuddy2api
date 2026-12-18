@@ -214,7 +214,7 @@ func (p *Pool) pickInternal(tried map[string]bool, reqModel, realm string, owner
 		}
 		shuffleEqualWeights(ws, now)
 		sort.SliceStable(ws, func(i, j int) bool {
-			ti, tj := ws[i].e.creditsExpiringAt, ws[j].e.creditsExpiringAt
+			ti, tj := effectiveExpireTime(ws[i].e), effectiveExpireTime(ws[j].e)
 			if !ti.Equal(tj) {
 				if ti.IsZero() {
 					return false
@@ -408,8 +408,19 @@ func shuffleEqualWeights(ws []weighted, now time.Time) {
 // 允许并行分流（避免突发并发打爆单一账号限流），更晚到期的账号等待前批耗尽后再启用。
 const expiringCohortWindow = time.Hour
 
-// filterExpiringCohort 从候选集中提取必须优先消耗的快过期账号子集。
-// 若存在任何 creditsExpiring>0 且 credits>0 的账号，则返回其中处于最早到期梯队的子集与 true；
+func effectiveExpireTime(e *entry) time.Time {
+	if e == nil {
+		return time.Time{}
+	}
+	if !e.creditsExpiringAt.IsZero() {
+		return e.creditsExpiringAt
+	}
+	return e.nextExpireAt
+}
+
+// filterExpiringCohort 从候选集中提取必须优先消耗的快过期/最早到期账号子集。
+// 第一优先级：存在 creditsExpiring>0 且 credits>0 的急迫快过期账号梯队；
+// 第二优先级：若无窗内快过期账号，但存在有限到期时间（nextExpireAt 非零）的账号，则同样按最早到期梯队优先消耗（10天 < 25天 < 永不过期）；
 // 否则返回 nil, false（调用方回落常规选号策略）。
 func filterExpiringCohort(cands []*entry) ([]*entry, bool) {
 	var exp []*entry
@@ -417,8 +428,19 @@ func filterExpiringCohort(cands []*entry) ([]*entry, bool) {
 	for _, e := range cands {
 		if e.creditsExpiring > 0 && e.credits > 0 {
 			exp = append(exp, e)
-			if !e.creditsExpiringAt.IsZero() && (minExpireAt.IsZero() || e.creditsExpiringAt.Before(minExpireAt)) {
-				minExpireAt = e.creditsExpiringAt
+			et := effectiveExpireTime(e)
+			if !et.IsZero() && (minExpireAt.IsZero() || et.Before(minExpireAt)) {
+				minExpireAt = et
+			}
+		}
+	}
+	if len(exp) == 0 {
+		for _, e := range cands {
+			if e.credits > 0 && !e.nextExpireAt.IsZero() {
+				exp = append(exp, e)
+				if minExpireAt.IsZero() || e.nextExpireAt.Before(minExpireAt) {
+					minExpireAt = e.nextExpireAt
+				}
 			}
 		}
 	}
@@ -431,7 +453,8 @@ func filterExpiringCohort(cands []*entry) ([]*entry, bool) {
 	cutoff := minExpireAt.Add(expiringCohortWindow)
 	urgent := make([]*entry, 0, len(exp))
 	for _, e := range exp {
-		if !e.creditsExpiringAt.IsZero() && !e.creditsExpiringAt.After(cutoff) {
+		et := effectiveExpireTime(e)
+		if !et.IsZero() && !et.After(cutoff) {
 			urgent = append(urgent, e)
 		}
 	}

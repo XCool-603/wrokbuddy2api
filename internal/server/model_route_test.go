@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -514,5 +515,56 @@ func TestBareDeepSeekV41FlashPrefersFreeGlobal(t *testing.T) {
 	cands := h.ResolveModelCandidates("deepseek-v4.1-flash")
 	if len(cands) == 0 || cands[0] != "global:deepseek-v4.1-flash" {
 		t.Fatalf("expected bare deepseek-v4.1-flash to prefer free global:deepseek-v4.1-flash, got %v", cands)
+	}
+}
+
+func TestAutoFallbackToPaidCNOnlyAfterAllFreeFailUsingEarliestExpiry(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		calls = append(calls, r.Header.Get("Authorization")+":"+req.Model)
+		// 仅放行 CN 收费包（模拟免费模型已全部 429 限流）
+		if req.Model == "hy4flash" || req.Model == "deepseek-v4.1-flash" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`data: {"id":"paid-ok","choices":[{"delta":{"content":"paid-cn"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":5,"credit":0.11}}` + "\n\ndata: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":429,"msg":"free limit"}`))
+	}))
+	defer srv.Close()
+
+	up := upstream.New()
+	up.ChatBaseCN = srv.URL
+	up.BillingBaseCN = srv.URL
+
+	p := pool.New("")
+	now := time.Now()
+	p.Add(&auth.Auth{UID: "cn-perm", AccessToken: "at-perm", Domain: "www.codebuddy.cn", ExpiresAt: 9999999999})
+	p.Add(&auth.Auth{UID: "cn-10d", AccessToken: "at-10d", Domain: "www.codebuddy.cn", ExpiresAt: 9999999999})
+	p.SetCreditsWithBuckets("cn-perm", 5000, 0, time.Time{}, time.Time{})
+	p.SetCreditsWithBuckets("cn-10d", 200, 0, time.Time{}, now.Add(10*24*time.Hour))
+
+	h := NewHandler(Config{
+		Pool:            p,
+		Upstream:        up,
+		AutoFreeEnabled: true,
+		FreeModels:      []string{"cn:hy4flash-free"},
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(`{"model":"auto","messages":[{"role":"user","content":"hi"}],"stream":false}`)))
+	w := httptest.NewRecorder()
+	h.chatCompletions(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK via paid/CN fallback after all free exhausted, got %d: %s", w.Code, w.Body.String())
+	}
+	last := calls[len(calls)-1]
+	if !strings.HasPrefix(last, "Bearer at-10d:") {
+		t.Fatalf("expected paid fallback to consume earliest-expiring cn-10d first, calls=%v", calls)
 	}
 }

@@ -206,3 +206,26 @@ func TestHasMoreUrgentExpiring(t *testing.T) {
 		t.Error("本身已在最早到期梯队时不应让路")
 	}
 }
+
+// TestExpiringBeyond7DaysOrderedByDeadline 验证超出 7 天窗时（如 10 天 vs 25 天 vs 永不过期），
+// 依然严格按过期时间从近到远优先使用，全部有限到期包都优先于无到期包。
+func TestExpiringBeyond7DaysOrderedByDeadline(t *testing.T) {
+	withNoPickGap(t)
+	p := New("")
+	p.SetCostExploreInterval(0)
+	p.Add(&auth.Auth{UID: "acc-perm"})
+	p.Add(&auth.Auth{UID: "acc-25d"})
+	p.Add(&auth.Auth{UID: "acc-10d"})
+
+	now := time.Now()
+	p.SetCreditsWithBuckets("acc-perm", 5000, 0, time.Time{}, time.Time{})
+	p.SetCreditsWithBuckets("acc-25d", 400, 0, time.Time{}, now.Add(25*24*time.Hour))
+	p.SetCreditsWithBuckets("acc-10d", 300, 0, time.Time{}, now.Add(10*24*time.Hour))
+
+	for i := 0; i < 20; i++ {
+		got := p.PickExcludingForRealm(nil, "deepseek-v4.1-flash", "")
+		if got == nil || got.UID != "acc-10d" {
+			t.Fatalf("第 %d 次选中 %v，want acc-10d（10天包必须优先于25天包与无到期包）", i, got)
+		}
+	}
+}

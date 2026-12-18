@@ -40,6 +40,7 @@ type Status struct {
 	Credits           int64     `json:"credits"`
 	CreditsExpiring   int64     `json:"credits_expiring,omitempty"`
 	CreditsExpiringAt time.Time `json:"credits_expiring_at,omitempty"`
+	NextExpireAt      time.Time `json:"next_expire_at,omitempty"`
 	Cooling       bool      `json:"cooling"`
 	CoolKind      string    `json:"cool_kind,omitempty"`
 	CoolRemaining int64     `json:"cool_remaining_sec,omitempty"`
@@ -116,6 +117,7 @@ type entry struct {
 	// 窗口外重启会丢快过期积分偏好，可能让奖励积分到期作废。
 	creditsExpiring   int64
 	creditsExpiringAt time.Time
+	nextExpireAt      time.Time
 	successCount    int64     // 累计成功
 	// errTotal 累计错误（终身累计，仅状态展示用；选号权重不消费——原「成功率」
 	// 因子已删，见 pick.weightOf 注释与 success-ema-review）。
@@ -430,6 +432,7 @@ type stateAccount struct {
 	// 零值也显式写出（运维口径，见 err_total 注释）。
 	CreditsExpiring   int64      `json:"credits_expiring"`
 	CreditsExpiringAt *time.Time `json:"credits_expiring_at,omitempty"`
+	NextExpireAt      *time.Time `json:"next_expire_at,omitempty"`
 	// ModelCooldowns 6004 模型级独立冷却表（model → 冷却记录）。持久化：
 	// PR #96 把 6004 改成精确对齐上游重置墙钟后，单模型冷却可长达数小时，
 	// 跨重启是常态；不持久化导致每次重启 healthyForModel 失忆、重新踩一遍

@@ -436,7 +436,7 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 			continue
 		}
 		s.cfg.Pool.ReenableIfCredits(st.UID, remain)
-		s.cfg.Pool.SetCreditsWithExpiry(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt)
+		s.cfg.Pool.SetCreditsWithBuckets(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt, buckets.NextExpireAt)
 		oc.Credits = &remain
 		switch oc.Status {
 		case CheckinOK:
@@ -758,7 +758,7 @@ func (s *Scheduler) SyncAllCredits() {
 		if st.Cooling && st.CoolKind == pool.CoolHard.String() {
 			s.cfg.Pool.ReenableIfCredits(st.UID, remain)
 		}
-		s.cfg.Pool.SetCreditsWithExpiry(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt)
+		s.cfg.Pool.SetCreditsWithBuckets(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt, buckets.NextExpireAt)
 	}
 }
 

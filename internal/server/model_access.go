@@ -467,7 +467,8 @@ func (h *Handler) filterAllowedCandidates(u *usermgr.User, origReqModel string, 
 		}
 		allowed := h.isConcreteCandidateAllowedForUser(u, clean)
 		if !allowed && explicitlyAllowedOrigin {
-			if !IsFreeRouteAlias(origReqModel) {
+			loOrig := strings.ToLower(strings.TrimSpace(origReqModel))
+			if !IsFreeRouteAlias(origReqModel) && loOrig != "" && loOrig != "auto" && loOrig != "default-model" {
 				allowed = true
 			} else {
 				r, b := resolveModel(clean)
