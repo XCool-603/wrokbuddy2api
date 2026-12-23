@@ -51,7 +51,7 @@ type Schedule struct {
 // ActivityReportCount 默认 5：领猫前置需 5 次对话，5 连发刷满 chat_5。
 func DefaultSchedule() Schedule {
 	return Schedule{
-		CheckinHours:        []int{9, 21},
+		CheckinHours:        []int{0, 9, 13, 18, 21},
 		TravelHours:         []int{9, 21},
 		ActivityHours:       []int{10},
 		KeepaliveHours:       []int{22},
@@ -79,7 +79,7 @@ func DefaultSchedule() Schedule {
 // 「缺省 = 5」由 DefaultSchedule 在 Unmarshal 前置入，是另一条路径，两者不合并。
 func (s *Schedule) Normalize() error {
 	if len(s.CheckinHours) == 0 {
-		s.CheckinHours = []int{9, 21}
+		s.CheckinHours = []int{0, 9, 13, 18, 21}
 	}
 	if len(s.TravelHours) == 0 {
 		s.TravelHours = []int{9, 21}

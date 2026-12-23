@@ -503,7 +503,10 @@ type modelCooldown struct {
 
 // stateFile 持久化格式。
 type stateFile struct {
-	Accounts map[string]stateAccount `json:"accounts"`
+	Accounts       map[string]stateAccount  `json:"accounts"`
+	Checkins       map[string]CheckinRecord `json:"checkins,omitempty"`
+	CheckinSummary *CheckinRunSummary       `json:"checkin_summary,omitempty"`
+	CheckinHistory []CheckinHistoryEntry    `json:"checkin_history,omitempty"`
 }
 
 // defaultBreaker* 熔断器默认参数（FreeBuff2API 参考口径）。

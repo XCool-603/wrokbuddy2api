@@ -78,7 +78,7 @@ type Scheduler struct {
 // New 构建。
 func New(cfg Config) *Scheduler {
 	if len(cfg.CheckinHours) == 0 {
-		cfg.CheckinHours = []int{9, 21}
+		cfg.CheckinHours = []int{0, 9, 13, 18, 21}
 	}
 	if len(cfg.TravelHours) == 0 {
 		cfg.TravelHours = []int{9, 21}
@@ -257,8 +257,18 @@ func awaitWakeupGrace(ctx context.Context, planned time.Time) bool {
 	return sleepCtx(ctx, wakeupGraceDelay)
 }
 
+// checkinRetryInterval 每日未签/失败账号自动补签巡检周期。
+var checkinRetryInterval = 30 * time.Minute
+
 // Run 主循环，阻塞直到 ctx 取消。
 func (s *Scheduler) Run(ctx context.Context) {
+	var retryTicker *time.Ticker
+	var retryCh <-chan time.Time
+	if !s.cfg.CheckinDisabled {
+		retryTicker = time.NewTicker(checkinRetryInterval)
+		defer retryTicker.Stop()
+		retryCh = retryTicker.C
+	}
 	for {
 		next, kinds := s.nextWake(time.Now())
 		if next.IsZero() {
@@ -272,6 +282,14 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-retryCh:
+			timer.Stop()
+			if pending := s.cfg.Pool.HasPendingCNCheckinToday(); pending > 0 {
+				log.Printf("[scheduler] 自动补签巡检：发现 %d 个 CN 账号今日尚未成功签到，立即执行补签...", pending)
+				if _, err := s.CheckinPending("retry"); err != nil {
+					log.Printf("[scheduler] 自动补签跳过: %v", err)
+				}
+			}
 		case <-timer.C:
 			// 到点任务在排程时确定（不依赖唤醒时刻的小时数），迟到唤醒也不会漏跑。
 			// 迟到唤醒（睡眠跨过槽位时刻，timer 在唤醒瞬间才到期）先等网络宽限：
@@ -334,12 +352,28 @@ func (s *Scheduler) RunCheckinNow() {
 }
 
 // CheckinAll 全量签到：按需刷新 token → daily-checkin → 查余额 → 解冻冷却账号。
-// 冷却中的账号也参与（签到就是为了解冻它们）；禁用的跳过。
-// 同一时刻只允许一次签到在跑，重复调用返回 ErrBusy（防止手动触发与定时撞车重复打上游）。
-//
-// session dead 走 Pool.NoteSessionDead 的**连续计数**语义（与 keepalive 一致）：
-// 一次刷新失败不再立即杀号，连续 sessionDeadThreshold 次才禁用，刷新成功清计数。
 func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
+	return s.runCheckin("auto", false)
+}
+
+// CheckinPending 仅补签今日北京时间（CST）尚未成功（非 ok 且非 already）的 CN 账号。
+func (s *Scheduler) CheckinPending(trigger string) ([]CheckinOutcome, error) {
+	return s.runCheckin(trigger, true)
+}
+
+// isRetryableCheckinErr 判断签到错误是否属于瞬时抖动（网络/超时/5xx/429）可短间隔重试。
+func isRetryableCheckinErr(err error) bool {
+	if err == nil || upstream.IsAlreadyCheckin(err) {
+		return false
+	}
+	var ue *upstream.Error
+	if errors.As(err, &ue) {
+		return ue.Status >= 500 || ue.Status == 429 || ue.Status == 0
+	}
+	return true
+}
+
+func (s *Scheduler) runCheckin(trigger string, onlyPending bool) ([]CheckinOutcome, error) {
 	if !s.checkinMu.TryLock() {
 		return nil, ErrBusy
 	}
@@ -347,6 +381,7 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 
 	statuses := s.cfg.Pool.List()
 	out := make([]CheckinOutcome, 0, len(statuses))
+	histDetails := make([]pool.CheckinHistoryAccount, 0, len(statuses))
 	var okN, alreadyN, failN, skipN int
 	for _, st := range statuses {
 		oc := CheckinOutcome{UID: st.UID, Nickname: st.Nickname}
@@ -354,6 +389,7 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 			oc.Status, oc.Detail = CheckinSkipped, "disabled"
 			skipN++
 			out = append(out, oc)
+			histDetails = append(histDetails, pool.CheckinHistoryAccount{UID: oc.UID, Nickname: oc.Nickname, Status: string(oc.Status), Detail: oc.Detail})
 			continue
 		}
 		a := s.cfg.Pool.AuthByUID(st.UID)
@@ -361,18 +397,26 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 			oc.Status, oc.Detail = CheckinSkipped, "no credentials"
 			skipN++
 			out = append(out, oc)
+			histDetails = append(histDetails, pool.CheckinHistoryAccount{UID: oc.UID, Nickname: oc.Nickname, Status: string(oc.Status), Detail: oc.Detail})
 			continue
 		}
 		// D4 门控：realm=global 账号无签到体系/任务中心，直接跳过（不发起任何上游调用，避免风控）。
-		// 经 auth.Realm() 统一判定：逃生门（global.enabled=false）下 global 账号被降级为 cn、
-		// 按 CN 处理——这是 D5 逃生门的刻意语义（纯 CN 部署锁死一切 global），与引用处一致。
 		if a.IsGlobal() {
 			oc.Status, oc.Detail = CheckinSkipped, "global"
 			skipN++
 			out = append(out, oc)
+			histDetails = append(histDetails, pool.CheckinHistoryAccount{UID: oc.UID, Nickname: oc.Nickname, Status: string(oc.Status), Detail: oc.Detail})
 			continue
 		}
-		// 停机跨过 token 有效期（关机过夜/容器长期停跑）时先补一次刷新，否则签到必然 401 白跑。
+		if onlyPending {
+			if rec, exists := s.cfg.Pool.GetCheckinResultToday(st.UID); exists && (rec.Status == "ok" || rec.Status == "already") {
+				oc.Status, oc.Detail = CheckinAlready, "今日已签(跳过补签)"
+				alreadyN++
+				out = append(out, oc)
+				continue
+			}
+		}
+		// 停机跨过 token 有效期时先补一次刷新，否则签到必然 401 白跑。
 		if a.NeedsRefresh(checkinRefreshSkew) {
 			if err := s.cfg.Upstream.RefreshToken(a); err != nil {
 				log.Printf("checkin %s refresh: %v", logfmt.Label(st.UID, st.Nickname), err)
@@ -382,39 +426,47 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 						log.Printf("WARN: checkin %s: 连续 %d 次 12153 session dead — 禁用", logfmt.Label(st.UID, st.Nickname), pool.SessionDeadThreshold())
 					}
 				}
-				// 刷新只是"提前补票"：token 若仍有效，继续照常签到（否则刷新接口抖动
-				// 会让本可成功的签到被白白跳过）；真正过期才判定失败。
 				if a.NeedsRefresh(0) {
 					oc.Status, oc.Detail = CheckinFail, "refresh: "+err.Error()
 					failN++
+					s.cfg.Pool.SetCheckinResult(st.UID, string(oc.Status), oc.Detail)
 					out = append(out, oc)
+					histDetails = append(histDetails, pool.CheckinHistoryAccount{UID: oc.UID, Nickname: oc.Nickname, Status: string(oc.Status), Detail: oc.Detail})
 					continue
 				}
 			} else {
-				a.BackfillRealm() // 老 auth 空 realm → 落盘前补标识（幂等：已有不动）
+				a.BackfillRealm()
 				if err := a.SaveAtomic(); err != nil {
-					// 刷新成功但落盘失败：重启会用旧 token，必须暴露。
 					log.Printf("checkin %s save: %v", logfmt.Label(st.UID, st.Nickname), err)
 				}
 			}
 		}
-		// 签到返回错误（含"今天已签到"）也继续查余额：余额恢复即可解冻账号。
-		checkinErr := s.cfg.Upstream.DailyCheckin(a)
-		if checkinErr != nil {
+		// 执行签到：401/12153 刷新 token 重试；网络/5xx/429 瞬时抖动最多重试 2 次。
+		var checkinErr error
+		refreshedOnAuthErr := false
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt) * 800 * time.Millisecond)
+			}
+			checkinErr = s.cfg.Upstream.DailyCheckin(a)
+			if checkinErr == nil || upstream.IsAlreadyCheckin(checkinErr) {
+				break
+			}
 			var ue *upstream.Error
-			if errors.As(checkinErr, &ue) && (ue.Status == 401 || ue.Kind == upstream.ErrSessionDead) && a.RefreshTokenValue() != "" {
-				// 若 access_token 未到预期过期时间却被服务端提前吊销，强制刷新并重试一次签到。
+			if !refreshedOnAuthErr && errors.As(checkinErr, &ue) && (ue.Status == 401 || ue.Kind == upstream.ErrSessionDead) && a.RefreshTokenValue() != "" {
+				refreshedOnAuthErr = true
 				if rerr := s.cfg.Upstream.RefreshToken(a); rerr == nil {
 					a.BackfillRealm()
 					_ = a.SaveAtomic()
-					checkinErr = s.cfg.Upstream.DailyCheckin(a)
+					continue
 				}
+			}
+			if !isRetryableCheckinErr(checkinErr) {
+				break
 			}
 		}
 		if err := checkinErr; err != nil {
 			if upstream.IsAlreadyCheckin(err) {
-				// "今天已签到"是幂等成功，不是错误：不填 detail，免得回执里
-				// 出现一整段 400 报文、被误读成签到失败。
 				oc.Status = CheckinAlready
 			} else {
 				oc.Status = CheckinFail
@@ -424,20 +476,20 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 		} else {
 			oc.Status = CheckinOK
 		}
-		// 分桶查余额：快过期窗口内的积分单独标记，pool 优先消耗（issue:积分过期）。
-		// ExpiringSoonWindow<=0 时退化为纯总量（与引入前一致）。
+		// 查余额解冻：余额查询瞬时失败不再覆盖已经成功的签到状态！
 		remain, buckets, err := s.cfg.Upstream.UserResourceDetailed(a, s.cfg.ExpiringSoonWindow)
 		if err != nil {
 			log.Printf("user-resource %s: %v", logfmt.Label(st.UID, st.Nickname), err)
-			oc.Status = CheckinFail
-			oc.Detail = joinDetail(oc.Detail, "resource: "+err.Error())
-			failN++
-			out = append(out, oc)
-			continue
+			if oc.Status == CheckinFail {
+				oc.Detail = joinDetail(oc.Detail, "resource: "+err.Error())
+			} else {
+				oc.Detail = joinDetail(oc.Detail, "已签到(余额同步暂缓)")
+			}
+		} else {
+			s.cfg.Pool.ReenableIfCredits(st.UID, remain)
+			s.cfg.Pool.SetCreditsWithBuckets(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt, buckets.NextExpireAt)
+			oc.Credits = &remain
 		}
-		s.cfg.Pool.ReenableIfCredits(st.UID, remain)
-		s.cfg.Pool.SetCreditsWithBuckets(st.UID, remain, buckets.Expiring, buckets.EarliestExpireAt, buckets.NextExpireAt)
-		oc.Credits = &remain
 		switch oc.Status {
 		case CheckinOK:
 			okN++
@@ -448,15 +500,21 @@ func (s *Scheduler) CheckinAll() ([]CheckinOutcome, error) {
 		}
 		s.cfg.Pool.SetCheckinResult(st.UID, string(oc.Status), oc.Detail)
 		out = append(out, oc)
+		histDetails = append(histDetails, pool.CheckinHistoryAccount{
+			UID: oc.UID, Nickname: oc.Nickname, Status: string(oc.Status), Credits: oc.Credits, Detail: oc.Detail,
+		})
 	}
 	for _, oc := range out {
 		if oc.Status == CheckinSkipped || oc.Status == CheckinFail {
 			s.cfg.Pool.SetCheckinResult(oc.UID, string(oc.Status), oc.Detail)
 		}
 	}
-	s.cfg.Pool.SetCheckinRunSummary("auto", len(statuses), okN, alreadyN, failN, skipN)
-	log.Printf("checkin done: total=%d ok=%d already=%d fail=%d skipped=%d",
-		len(statuses), okN, alreadyN, failN, skipN)
+	// 仅补签时若本次全部已签跳过且无新操作，不刷重复空历史
+	if !onlyPending || okN > 0 || failN > 0 {
+		s.cfg.Pool.RecordCheckinRun(trigger, len(statuses), okN, alreadyN, failN, skipN, histDetails)
+	}
+	log.Printf("checkin done (%s): total=%d ok=%d already=%d fail=%d skipped=%d",
+		trigger, len(statuses), okN, alreadyN, failN, skipN)
 	return out, nil
 }
 

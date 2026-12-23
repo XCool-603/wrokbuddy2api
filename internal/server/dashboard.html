@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.5</span>
+              <span id="appVersionText">v1.3.6</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -317,7 +317,7 @@
             <span id="stripGlobalRemain" class="font-bold font-mono text-emerald-300">0</span>
           </div>
           <span id="creditDetailCoverageBadge" class="text-[11px] font-mono text-slate-400 bg-slate-900/80 border border-slate-800 px-2 py-0.5 rounded-lg">已同步明细 0/0</span>
-          <button id="stripCheckinBadge" onclick="runBatchSignin()" class="text-[11px] font-mono px-2 py-0.5 rounded-lg bg-slate-900/80 border border-slate-800 text-slate-400 hover:border-indigo-500/40 hover:text-indigo-300 transition cursor-pointer" title="点击立即执行一次全池每日签到">📅 自动签到: 检测中</button>
+          <button id="stripCheckinBadge" onclick="openCheckinModal()" class="text-[11px] font-mono px-2 py-0.5 rounded-lg bg-slate-900/80 border border-slate-800 text-slate-400 hover:border-indigo-500/40 hover:text-indigo-300 transition cursor-pointer" title="点击查看签到记录、节点排程与立即补签">📅 自动签到: 检测中</button>
           <span id="stripAlertBadge" class="hidden text-[11px] font-mono px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-300 border border-amber-500/25"></span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -5472,7 +5472,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           document.getElementById('updateStateChecking').classList.add('hidden');
           document.getElementById('updateStateResult').classList.remove('hidden');
 
-          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.5';
+          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.6';
           document.getElementById('updateModalLatestVer').innerText = data.latest_version || (data.error ? '获取失败' : data.current_version);
 
           const badge = document.getElementById('updateStatusBadge');
@@ -5844,6 +5844,128 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     }, 5000);
     // 首次加载后静默检查是否有更新
     setTimeout(() => checkAppUpdate(false), 2000);
+    function openCheckinModal() {
+      const m = document.getElementById('checkinHistoryModal');
+      if (m) m.classList.remove('hidden');
+      loadCheckinHistory();
+    }
+    function closeCheckinModal() {
+      const m = document.getElementById('checkinHistoryModal');
+      if (m) m.classList.add('hidden');
+    }
+    function fmtCheckinTrigger(t) {
+      return ({ auto: '定时节点', retry: '自动补签', manual: '手动全签', manual_retry: '手动补签', startup: '启动自检' })[t] || (t || '未知');
+    }
+    function fmtCheckinStatusBadge(s) {
+      if (s === 'ok') return '<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">成功</span>';
+      if (s === 'already') return '<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">已签</span>';
+      if (s === 'fail') return '<span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">失败</span>';
+      if (s === 'skipped' || s === 'disabled') return '<span class="px-1.5 py-0.5 rounded bg-slate-700/60 text-slate-400 border border-slate-600/40">' + (s === 'disabled' ? '已禁用' : '跳过') + '</span>';
+      return '<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">待签</span>';
+    }
+    async function loadCheckinHistory() {
+      const nodesBox = document.getElementById('checkinNodesBox');
+      const todayBody = document.getElementById('checkinTodayTbody');
+      const histBox = document.getElementById('checkinHistoryList');
+      if (todayBody) todayBody.innerHTML = '<tr><td colspan="5" class="py-4 text-center text-slate-400">加载中...</td></tr>';
+      try {
+        const res = await fetch('/ui/checkin/history');
+        const data = await res.json();
+        const cs = data.summary || {};
+        const nowHr = typeof data.now_hour_cst === 'number' ? data.now_hour_cst : new Date().getHours();
+        const hours = (cs.hours || [0, 9, 13, 18, 21]).slice().sort((a, b) => a - b);
+        const retryMin = cs.retry_interval_minutes || 30;
+        if (nodesBox) {
+          const pills = hours.map(hr => {
+            const hh = String(hr).padStart(2, '0') + ':00';
+            const passed = hr <= nowHr;
+            return `<span class="px-2 py-0.5 rounded-lg font-mono text-[11px] border ${passed ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-300 border-slate-700'}">${passed ? '✓ ' : '⏱ '}${hh}</span>`;
+          }).join('');
+          nodesBox.innerHTML = `<div class="flex flex-wrap items-center gap-1.5">${pills}</div><div class="text-[11px] text-slate-400 mt-1.5">今日进度: <strong class="text-emerald-300">${cs.today_checked || 0}/${cs.cn_accounts || 0}</strong> CN · 待签/未成功: <strong class="text-amber-300">${cs.pending_today || 0}</strong> · 每 <strong>${retryMin}</strong> 分钟自动补签当日未成功账号 · 下次节点: <strong>${escapeHtml(cs.next_run_at || '-')}</strong></div>`;
+        }
+        const accounts = data.today_accounts || [];
+        if (todayBody) {
+          todayBody.innerHTML = accounts.length ? accounts.map(a => `
+            <tr class="border-t border-slate-800/80 hover:bg-slate-800/30">
+              <td class="py-1.5 px-2 font-mono text-slate-300">${escapeHtml(a.nickname || a.uid.slice(0, 12))}</td>
+              <td class="py-1.5 px-2"><span class="text-[10px] px-1.5 py-0.5 rounded ${a.realm === 'global' ? 'bg-indigo-500/15 text-indigo-300' : 'bg-cyan-500/15 text-cyan-300'}">${a.realm === 'global' ? 'Global' : 'CN'}</span></td>
+              <td class="py-1.5 px-2">${fmtCheckinStatusBadge(a.status)}</td>
+              <td class="py-1.5 px-2 font-mono text-slate-400">${escapeHtml(a.updated_at || '-')}</td>
+              <td class="py-1.5 px-2 text-slate-400 max-w-[260px] truncate" title="${escapeHtml(a.detail || '')}">${escapeHtml(a.detail || '-')}</td>
+            </tr>`).join('') : '<tr><td colspan="5" class="py-4 text-center text-slate-500">暂无账号</td></tr>';
+        }
+        const hist = data.history || [];
+        if (histBox) {
+          histBox.innerHTML = hist.length ? hist.map(h => {
+            const tm = h.at ? new Date(h.at).toLocaleString('zh-CN', { hour12: false }) : h.date_cst;
+            const detailRows = (h.details || []).map(d => `<div class="flex justify-between text-[11px] py-0.5 border-t border-slate-800/60"><span class="font-mono text-slate-300">${escapeHtml(d.nickname || (d.uid || '').slice(0, 12))}</span><span class="text-slate-400">${escapeHtml(d.status)}${d.detail ? ' · ' + escapeHtml(d.detail) : ''}</span></div>`).join('');
+            return `<details class="rounded-lg bg-slate-900/70 border border-slate-800 px-3 py-2">
+              <summary class="cursor-pointer flex items-center justify-between text-xs gap-2">
+                <span class="font-mono text-slate-200">${escapeHtml(tm)} · <span class="text-indigo-300">${fmtCheckinTrigger(h.trigger)}</span></span>
+                <span class="font-mono text-[11px] flex gap-2">
+                  <span class="text-emerald-300">成功 ${h.ok || 0}</span>
+                  <span class="text-sky-300">已签 ${h.already || 0}</span>
+                  <span class="${(h.fail || 0) > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'}">失败 ${h.fail || 0}</span>
+                  <span class="text-slate-500">跳过 ${h.skipped || 0}</span>
+                </span>
+              </summary>
+              ${detailRows ? `<div class="mt-2 pt-1 space-y-0.5 max-h-40 overflow-y-auto">${detailRows}</div>` : ''}
+            </details>`;
+          }).join('') : '<div class="text-center text-slate-500 py-4 text-xs">暂无持久化签到历史记录（重启后也会自动保留）</div>';
+        }
+      } catch (err) {
+        if (todayBody) todayBody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-rose-400">加载失败: ${escapeHtml(String(err))}</td></tr>`;
+      }
+    }
+    async function triggerSigninFromModal(onlyPending) {
+      const outEl = document.getElementById('checkinModalOutput');
+      if (outEl) { outEl.classList.remove('hidden'); outEl.textContent = onlyPending ? '正在补签今日未成功账号...' : '正在执行全池签到...'; }
+      try {
+        const res = await fetch('/ui/action/signin' + (onlyPending ? '?only_pending=1' : ''), { method: 'POST' });
+        const data = await res.json();
+        if (outEl) outEl.textContent = data.output || '执行完成';
+        loadCheckinHistory();
+        refreshData();
+      } catch (err) {
+        if (outEl) outEl.textContent = '请求失败: ' + err;
+      }
+    }
   </script>
+  <div id="checkinHistoryModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">📅 每日签到记录与节点监控</h3>
+        <button onclick="closeCheckinModal()" class="text-slate-400 hover:text-white text-lg leading-none px-2">×</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-4">
+        <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5">
+          <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <span class="text-xs font-semibold text-slate-200">今日签到节点 (CST 北京时间)</span>
+            <div class="flex items-center gap-2">
+              <button onclick="triggerSigninFromModal(true)" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-semibold">🔄 立即补签未成功</button>
+              <button onclick="triggerSigninFromModal(false)" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold">⚡ 全池重新签到</button>
+            </div>
+          </div>
+          <div id="checkinNodesBox" class="text-xs text-slate-400">加载中...</div>
+          <pre id="checkinModalOutput" class="hidden mt-3 p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono text-slate-200 whitespace-pre-wrap max-h-40 overflow-y-auto"></pre>
+        </div>
+        <div>
+          <div class="text-xs font-semibold text-slate-200 mb-2">今日各账号签到状态</div>
+          <div class="rounded-xl border border-slate-800 overflow-hidden">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-950/80 text-slate-400">
+                <tr><th class="py-1.5 px-2">账号</th><th class="py-1.5 px-2">区域</th><th class="py-1.5 px-2">状态</th><th class="py-1.5 px-2">时间</th><th class="py-1.5 px-2">详情</th></tr>
+              </thead>
+              <tbody id="checkinTodayTbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div class="text-xs font-semibold text-slate-200 mb-2">历史签到记录（持久化保留最近 60 次）</div>
+          <div id="checkinHistoryList" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

@@ -247,17 +247,19 @@ func (b *creditSummaryBuilder) build() CreditSummaryPayload {
 
 // CheckinSummaryPayload 控制台顶部展示的每日自动签到状态汇总。
 type CheckinSummaryPayload struct {
-	Enabled      bool   `json:"enabled"`
-	Hours        []int  `json:"hours"`
-	LastRunAt    string `json:"last_run_at,omitempty"`
-	NextRunAt    string `json:"next_run_at,omitempty"`
-	Trigger      string `json:"trigger,omitempty"`
-	TodayChecked int    `json:"today_checked"`
-	CNAccounts   int    `json:"cn_accounts"`
-	OK           int    `json:"ok"`
-	Already      int    `json:"already"`
-	Fail         int    `json:"fail"`
-	Skipped      int    `json:"skipped"`
+	Enabled              bool   `json:"enabled"`
+	Hours                []int  `json:"hours"`
+	RetryIntervalMinutes int    `json:"retry_interval_minutes"`
+	LastRunAt            string `json:"last_run_at,omitempty"`
+	NextRunAt            string `json:"next_run_at,omitempty"`
+	Trigger              string `json:"trigger,omitempty"`
+	TodayChecked         int    `json:"today_checked"`
+	CNAccounts           int    `json:"cn_accounts"`
+	PendingToday         int    `json:"pending_today"`
+	OK                   int    `json:"ok"`
+	Already              int    `json:"already"`
+	Fail                 int    `json:"fail"`
+	Skipped              int    `json:"skipped"`
 }
 
 func (h *Handler) buildCheckinSummary(todayChecked, cnAccounts int) CheckinSummaryPayload {
@@ -268,13 +270,19 @@ func (h *Handler) buildCheckinSummary(todayChecked, cnAccounts int) CheckinSumma
 	}
 	hours := h.cfg.CheckinHours
 	if len(hours) == 0 {
-		hours = []int{9, 21}
+		hours = []int{0, 9, 13, 18, 21}
+	}
+	pending := cnAccounts - todayChecked
+	if pending < 0 {
+		pending = 0
 	}
 	out := CheckinSummaryPayload{
-		Enabled:      enabled,
-		Hours:        append([]int(nil), hours...),
-		TodayChecked: todayChecked,
-		CNAccounts:   cnAccounts,
+		Enabled:              enabled,
+		Hours:                append([]int(nil), hours...),
+		RetryIntervalMinutes: 30,
+		TodayChecked:         todayChecked,
+		CNAccounts:           cnAccounts,
+		PendingToday:         pending,
 	}
 	if enabled {
 		nowCST := time.Now().In(cst)
@@ -432,6 +440,7 @@ func (h *Handler) RegisterWebUI() {
 	h.mux.HandleFunc("POST /ui/account/update_token", h.withWebAuth(h.handleAccountUpdateToken))
 	h.mux.HandleFunc("GET /ui/inflight/data", h.withWebAuth(h.handleInFlightData))
 	h.mux.HandleFunc("POST /ui/action/signin", h.withWebAuth(h.handleActionSignin))
+	h.mux.HandleFunc("GET /ui/checkin/history", h.withWebAuth(h.handleCheckinHistory))
 	h.mux.HandleFunc("POST /ui/action/trial", h.withWebAuth(h.handleActionTrial))
 	h.mux.HandleFunc("POST /ui/action/welfare", h.withWebAuth(h.handleActionWelfare))
 	h.mux.HandleFunc("POST /ui/action/travel", h.withWebAuth(h.handleActionTravel))

@@ -77,6 +77,7 @@ type Pool struct {
 	checkinMu      sync.RWMutex
 	checkins       map[string]CheckinRecord
 	checkinSummary *CheckinRunSummary
+	checkinHistory []CheckinHistoryEntry
 	// closeOnce 保证 Close 幂等（多次调用不重复 close channel）。
 	closeOnce sync.Once
 }

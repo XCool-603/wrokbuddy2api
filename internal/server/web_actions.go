@@ -15,6 +15,7 @@ import (
 
 	"workbuddy2api/internal/auth"
 	"workbuddy2api/internal/logfmt"
+	"workbuddy2api/internal/pool"
 	"workbuddy2api/internal/upstream"
 	"workbuddy2api/internal/usermgr"
 )
@@ -61,6 +62,9 @@ func (h *Handler) handleAccountAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func isAlreadyCheckinErr(err error) bool {
+	if upstream.IsAlreadyCheckin(err) {
+		return true
+	}
 	if err == nil {
 		return false
 	}
@@ -84,6 +88,7 @@ func isAlreadyCheckinErr(err error) bool {
 }
 
 func (h *Handler) handleActionSignin(w http.ResponseWriter, r *http.Request) {
+	onlyPending := r.URL.Query().Get("only_pending") == "1" || r.URL.Query().Get("only_pending") == "true"
 	authDir := h.getAuthDir()
 	files, err := auth.LoadAuthFiles(authDir)
 	if err != nil || len(files) == 0 {
@@ -106,6 +111,7 @@ func (h *Handler) handleActionSignin(w http.ResponseWriter, r *http.Request) {
 	sb.WriteString("-------------------------------------+--------------+------------+--------+--------------------\n")
 
 	okN, alreadyN, failN, skipN := 0, 0, 0, 0
+	var histDetails []pool.CheckinHistoryAccount
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
@@ -145,19 +151,49 @@ func (h *Handler) handleActionSignin(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// token 临近过期时自动刷新
-		if a.NeedsRefresh(2 * 3600) {
-			if err := up.RefreshToken(a); err == nil {
-				a.BackfillRealm()
-				_ = a.SaveAtomic()
+		var refreshErr error
+		if onlyPending {
+			if rec, exists := h.cfg.Pool.GetCheckinResultToday(a.UID); exists && (rec.Status == "ok" || rec.Status == "already") {
+				alreadyN++
+				continue
 			}
 		}
-
-		err = up.DailyCheckin(a)
-		if err != nil && !isAlreadyCheckinErr(err) && a.RefreshTokenValue() != "" {
+		if a.NeedsRefresh(2 * 3600) {
 			if rerr := up.RefreshToken(a); rerr == nil {
 				a.BackfillRealm()
 				_ = a.SaveAtomic()
+			} else {
+				refreshErr = rerr
+			}
+		}
+
+		if refreshErr != nil && a.NeedsRefresh(0) {
+			err = fmt.Errorf("refresh: %w", refreshErr)
+		} else {
+			refreshed := false
+			for attempt := 0; attempt < 3; attempt++ {
+				if attempt > 0 {
+					time.Sleep(time.Duration(attempt) * 600 * time.Millisecond)
+				}
 				err = up.DailyCheckin(a)
+				if err == nil || isAlreadyCheckinErr(err) {
+					break
+				}
+				if !refreshed && a.RefreshTokenValue() != "" {
+					var ue *upstream.Error
+					if errors.As(err, &ue) && (ue.Status == 401 || ue.Kind == upstream.ErrSessionDead) {
+						refreshed = true
+						if rerr := up.RefreshToken(a); rerr == nil {
+							a.BackfillRealm()
+							_ = a.SaveAtomic()
+							continue
+						}
+					}
+				}
+				var ue *upstream.Error
+				if errors.As(err, &ue) && ue.Status >= 400 && ue.Status < 500 && ue.Status != 429 {
+					break
+				}
 			}
 		}
 		status := "FAIL"
@@ -176,6 +212,9 @@ func (h *Handler) handleActionSignin(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.cfg.Pool.SetCheckinResult(a.UID, strings.ToLower(status), detail)
+		histDetails = append(histDetails, pool.CheckinHistoryAccount{
+			UID: a.UID, Nickname: a.Nickname, Status: strings.ToLower(status), Detail: detail,
+		})
 		remainStr := "-"
 		if remain, qerr := up.UserResource(a); qerr == nil {
 			remainStr = fmt.Sprintf("%d", remain)
@@ -190,7 +229,11 @@ func (h *Handler) handleActionSignin(w http.ResponseWriter, r *http.Request) {
 			logfmt.Truncate(a.UID, 36), logfmt.Truncate(nick, 12), status, remainStr, logfmt.Truncate(detail, 30)))
 	}
 
-	h.cfg.Pool.SetCheckinRunSummary("manual", len(files), okN, alreadyN, failN, skipN)
+	trigger := "manual"
+	if onlyPending {
+		trigger = "manual_retry"
+	}
+	h.cfg.Pool.RecordCheckinRun(trigger, len(files), okN, alreadyN, failN, skipN, histDetails)
 	sb.WriteString(fmt.Sprintf("\n总计: %d | 成功: %d | 已签: %d | 失败: %d\n", len(files), okN, alreadyN, failN))
 
 	writeJSON(w, http.StatusOK, map[string]any{

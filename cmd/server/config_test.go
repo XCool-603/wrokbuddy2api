@@ -359,8 +359,8 @@ func TestScheduleExplicitDisable(t *testing.T) {
 		t.Errorf("want both disabled: %+v", c.Schedule)
 	}
 	// 小时数组仍回落默认值（禁用与默认值互不干扰：重新启用无需补配小时）。
-	if len(c.Schedule.CheckinHours) != 2 || c.Schedule.CheckinHours[0] != 9 || c.Schedule.CheckinHours[1] != 21 {
-		t.Errorf("checkin_hours=%v want default [9 21] even when disabled", c.Schedule.CheckinHours)
+	if len(c.Schedule.CheckinHours) != 5 || c.Schedule.CheckinHours[0] != 0 || c.Schedule.CheckinHours[4] != 21 {
+		t.Errorf("checkin_hours=%v want default [0 9 13 18 21] even when disabled", c.Schedule.CheckinHours)
 	}
 	if len(c.Schedule.KeepaliveHours) != 1 || c.Schedule.KeepaliveHours[0] != 22 {
 		t.Errorf("keepalive_hours=%v want default [22] even when disabled", c.Schedule.KeepaliveHours)
@@ -465,8 +465,8 @@ func TestScheduleEmptyHoursFallsBackToDefault(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(c.Schedule.CheckinHours) != 2 || c.Schedule.CheckinHours[0] != 9 || c.Schedule.CheckinHours[1] != 21 {
-				t.Errorf("checkin_hours=%v want default [9 21]", c.Schedule.CheckinHours)
+			if len(c.Schedule.CheckinHours) != 5 || c.Schedule.CheckinHours[0] != 0 || c.Schedule.CheckinHours[1] != 9 || c.Schedule.CheckinHours[4] != 21 {
+				t.Errorf("checkin_hours=%v want default [0 9 13 18 21]", c.Schedule.CheckinHours)
 			}
 			if len(c.Schedule.KeepaliveHours) != 1 || c.Schedule.KeepaliveHours[0] != 22 {
 				t.Errorf("keepalive_hours=%v want default [22]", c.Schedule.KeepaliveHours)

@@ -149,6 +149,7 @@ func (p *Pool) load() {
 		return
 	}
 	p.applyAccountsLocked(sf.Accounts)
+	p.importCheckinState(sf.Checkins, sf.CheckinSummary, sf.CheckinHistory)
 }
 
 // applyAccountsLocked 用持久化账号状态覆盖/插入 byUID（placeholder 凭证，Add 时换全）。
@@ -281,6 +282,7 @@ func (p *Pool) adoptSnapshot(s snapshot) {
 func (p *Pool) applySnapshotLocked(s snapshot) {
 	p.byUID = map[string]*entry{}
 	p.applyAccountsLocked(s.Accounts)
+	p.importCheckinState(s.Checkins, s.CheckinSummary, s.CheckinHistory)
 }
 
 // saveLocked 把内存状态原子落盘（tmp + rename），并 fire-and-forget 镜像一份快照
@@ -475,5 +477,6 @@ func (p *Pool) stateOverviewLocked() stateFile {
 			RawUID:           e.a.RawUID(),
 		}
 	}
+	sf.Checkins, sf.CheckinSummary, sf.CheckinHistory = p.exportCheckinState()
 	return sf
 }

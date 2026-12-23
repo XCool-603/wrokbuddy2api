@@ -15,8 +15,8 @@ func TestDefaultScheduleActivityCount(t *testing.T) {
 	if !s.CheckinEnabled || !s.TravelEnabled || !s.ActivityEnabled || !s.KeepaliveEnabled {
 		t.Errorf("all switches must default true: %+v", s)
 	}
-	if len(s.CheckinHours) != 2 || s.CheckinHours[0] != 9 || s.CheckinHours[1] != 21 {
-		t.Errorf("checkin_hours=%v want [9 21]", s.CheckinHours)
+	if len(s.CheckinHours) != 5 || s.CheckinHours[0] != 0 || s.CheckinHours[1] != 9 || s.CheckinHours[4] != 21 {
+		t.Errorf("checkin_hours=%v want [0 9 13 18 21]", s.CheckinHours)
 	}
 	if len(s.ActivityHours) != 1 || s.ActivityHours[0] != 10 {
 		t.Errorf("activity_hours=%v want [11]", s.ActivityHours)
@@ -69,8 +69,8 @@ func TestNormalizeScheduleEmptyHoursFallback(t *testing.T) {
 	if err := s.Normalize(); err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
-	if len(s.CheckinHours) != 2 || s.CheckinHours[0] != 9 || s.CheckinHours[1] != 21 {
-		t.Errorf("checkin_hours=%v want [9 21]", s.CheckinHours)
+	if len(s.CheckinHours) != 5 || s.CheckinHours[0] != 0 || s.CheckinHours[1] != 9 || s.CheckinHours[4] != 21 {
+		t.Errorf("checkin_hours=%v want [0 9 13 18 21]", s.CheckinHours)
 	}
 	if len(s.KeepaliveHours) != 1 || s.KeepaliveHours[0] != 22 {
 		t.Errorf("keepalive_hours=%v want [22]", s.KeepaliveHours)

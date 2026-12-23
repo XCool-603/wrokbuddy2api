@@ -214,7 +214,7 @@ var invalidImageRule = errorRule{kind: ErrImageInvalid, mode: matchFold, pattern
 // alreadyCheckinRule "今天已签到"关键词（上游对重复签到返回 code!=0，
 // 实测 code=10001/14001 "今天已签到"/"今日已签到"）。只对 *Error.Msg 做包含匹配，
 // 网络层/解析层错误不在此识别（见 IsAlreadyCheckin）。
-var alreadyCheckinRule = errorRule{mode: matchFold, patterns: []string{"已签到", "already"}}
+var alreadyCheckinRule = errorRule{mode: matchFold, patterns: []string{"已签到", "already", "今日已完成", "重复签到", "10001", "14001", "14051"}}
 
 // accountFaultRule 账号级授权/配额故障关键词（大小写不敏感子串匹配）。
 //
