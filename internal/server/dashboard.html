@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.7</span>
+              <span id="appVersionText">v1.3.8</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -2580,9 +2580,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       tbody.innerHTML = html;
     }
 
+    window.modelFilterUserChosen = false;
     window.currentModelFilter = window.currentModelFilter || 'usable';
-    function setModelFilter(mode) {
-      window.currentModelFilter = mode || 'usable';
+    function updateModelFilterButtons() {
       ['usable', 'free', 'all'].forEach(k => {
         const btn = document.getElementById('mfBtn-' + k);
         if (!btn) return;
@@ -2590,6 +2590,11 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           ? 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold transition'
           : 'px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition';
       });
+    }
+    function setModelFilter(mode) {
+      window.modelFilterUserChosen = true;
+      window.currentModelFilter = mode || 'usable';
+      updateModelFilterButtons();
       renderModels(window.cachedModels || [], window.cachedAccounts || []);
     }
     function isFreeModelCredits(credits, id) {
@@ -2601,6 +2606,14 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     }
     function renderModels(models, accounts) {
       window.cachedModels = models || [];
+      if (!window.modelFilterUserChosen) {
+        const isFreeRole = currentUser && currentUser.model_scope === 'free_only';
+        const totalRemain = (accounts || []).filter(a => !a.disabled && !a.manual_disabled).reduce((s, a) => s + Number(a.credit_detail ? a.credit_detail.remain : (a.credits || 0)), 0);
+        if (isFreeRole || ((accounts || []).length > 0 && totalRemain <= 0)) {
+          window.currentModelFilter = 'free';
+          updateModelFilterButtons();
+        }
+      }
       const filterMode = window.currentModelFilter || 'usable';
       const accountsList = accounts || window.cachedAccounts || [];
       const list = document.getElementById('modelsList');
@@ -2679,7 +2692,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
         }
 
         const isFreeEntry = isFreeModelCredits(m.credits, m.id);
-        const isVirtualRoute = m.id === 'auto-free' || m.id === 'free' || m.id === 'dsh';
+        const isVirtualRoute = m.id === 'auto-free' || m.id === 'free';
         const isUsableEntry = isVirtualRoute || (totalRealmCount > 0 && readyCount > 0);
         if (filterMode === 'usable' && !isUsableEntry) {
           hiddenCount++;
@@ -5518,7 +5531,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           document.getElementById('updateStateChecking').classList.add('hidden');
           document.getElementById('updateStateResult').classList.remove('hidden');
 
-          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.7';
+          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.8';
           document.getElementById('updateModalLatestVer').innerText = data.latest_version || (data.error ? '获取失败' : data.current_version);
 
           const badge = document.getElementById('updateStatusBadge');

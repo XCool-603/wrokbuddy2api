@@ -511,6 +511,7 @@ func (h *Handler) normalizeModelForUser(u *usermgr.User, reqModel string) string
 }
 
 // isModelUnusableForPool 判断某模型在当前账号池中是否完全不可用（对应域无活跃号，或全部活跃号均 11102 不支持）。
+// 同时支持带前缀（cn:/global:）和裸模型 ID（无前缀时要求至少一个域存在未屏蔽的活跃账号）。
 func (h *Handler) isModelUnusableForPool(modelID string) bool {
 	if h == nil || h.cfg.Pool == nil {
 		return false
@@ -528,9 +529,6 @@ func (h *Handler) isModelUnusableForPool(modelID string) bool {
 		realm = "cn"
 		bare = clean[len("cn:"):]
 	}
-	if realm == "" {
-		return false
-	}
 	statuses := h.cfg.Pool.List()
 	if len(statuses) == 0 {
 		return false
@@ -538,7 +536,10 @@ func (h *Handler) isModelUnusableForPool(modelID string) bool {
 	activeInRealm := 0
 	blockedInRealm := 0
 	for _, st := range statuses {
-		if st.Disabled || st.ManualDisabled || st.Realm != realm {
+		if st.Disabled || st.ManualDisabled {
+			continue
+		}
+		if realm != "" && st.Realm != realm {
 			continue
 		}
 		activeInRealm++
@@ -552,7 +553,7 @@ func (h *Handler) isModelUnusableForPool(modelID string) bool {
 			}
 		}
 	}
-	return activeInRealm == 0 || (blockedInRealm >= activeInRealm)
+	return activeInRealm == 0 || blockedInRealm >= activeInRealm
 }
 
 // isModelEntryAllowedForUser 判断 /v1/models 目录条目是否应对当前用户可见。
