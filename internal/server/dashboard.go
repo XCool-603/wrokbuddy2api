@@ -872,15 +872,18 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	models := h.modelList()
-	if isNonAdmin && user.IsModelRestricted() {
-		filteredModels := make([]map[string]any, 0, len(models))
-		for _, entry := range models {
-			if h.isModelEntryAllowedForUser(user, entry) {
-				filteredModels = append(filteredModels, entry)
-			}
+	filteredBase := make([]map[string]any, 0, len(models))
+	for _, entry := range models {
+		id, _ := entry["id"].(string)
+		if h.isModelUnusableForPool(id) {
+			continue
 		}
-		models = filteredModels
+		if isNonAdmin && user.IsModelRestricted() && !h.isModelEntryAllowedForUser(user, entry) {
+			continue
+		}
+		filteredBase = append(filteredBase, entry)
 	}
+	models = filteredBase
 
 	var statsPayload any
 	var recentLogsPayload any

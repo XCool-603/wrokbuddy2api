@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,40 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 		strings.Contains(ua, "python") ||
 		strings.Contains(ua, "langchain") ||
 		r.URL.Query().Get("compat") == "bare"
+	showAll := r.URL.Query().Get("all") == "1"
+	onlyFree := r.URL.Query().Get("free") == "1" ||
+		strings.EqualFold(os.Getenv("FREE_ONLY_MODELS"), "1") ||
+		strings.EqualFold(os.Getenv("FREE_ONLY_MODELS"), "true") ||
+		strings.EqualFold(os.Getenv("WB2A_FREE_ONLY_MODELS"), "1") ||
+		strings.EqualFold(os.Getenv("WB2A_FREE_ONLY_MODELS"), "true")
 	data := h.modelList(includeBare)
+	// 默认对所有调用方（包括单用户/管理员）屏蔽池内不可用模型（无活跃域号或全池 11102 不支持）；?all=1 可查看完整目录。
+	if !showAll {
+		showVideo := r.URL.Query().Get("video") == "1"
+		filtered := make([]map[string]any, 0, len(data))
+		for _, entry := range data {
+			id, _ := entry["id"].(string)
+			if !showVideo {
+				if cat, _ := entry["category"].(string); strings.EqualFold(cat, "video") {
+					continue
+				}
+				if mod, _ := entry["modality"].(string); strings.EqualFold(mod, "video") {
+					continue
+				}
+			}
+			if h.isModelUnusableForPool(id) {
+				continue
+			}
+			if onlyFree {
+				credits, _ := entry["credits"].(string)
+				if !IsFreeRouteAlias(id) && (credits == "" || !IsFreeCredits(credits)) {
+					continue
+				}
+			}
+			filtered = append(filtered, entry)
+		}
+		data = filtered
+	}
 	if u := requestUser(r); u != nil && u.IsModelRestricted() {
 		filtered := make([]map[string]any, 0, len(data))
 		for _, entry := range data {

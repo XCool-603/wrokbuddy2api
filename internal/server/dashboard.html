@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.8</span>
+              <span id="appVersionText">v1.3.9</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -598,8 +598,8 @@
             </div>
             <div class="flex items-center gap-1.5">
               <div class="flex items-center rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[10px]" id="modelFilterBar">
-                <button type="button" onclick="setModelFilter('usable')" id="mfBtn-usable" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold transition">可用</button>
-                <button type="button" onclick="setModelFilter('free')" id="mfBtn-free" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">仅免费</button>
+                <button type="button" onclick="setModelFilter('free')" id="mfBtn-free" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold transition">仅免费</button>
+                <button type="button" onclick="setModelFilter('usable')" id="mfBtn-usable" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">全部可用</button>
                 <button type="button" onclick="setModelFilter('all')" id="mfBtn-all" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">全部</button>
               </div>
               <span id="modelCountBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">0</span>
@@ -2581,7 +2581,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     }
 
     window.modelFilterUserChosen = false;
-    window.currentModelFilter = window.currentModelFilter || 'usable';
+    window.currentModelFilter = window.currentModelFilter || 'free';
     function updateModelFilterButtons() {
       ['usable', 'free', 'all'].forEach(k => {
         const btn = document.getElementById('mfBtn-' + k);
@@ -5531,7 +5531,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           document.getElementById('updateStateChecking').classList.add('hidden');
           document.getElementById('updateStateResult').classList.remove('hidden');
 
-          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.8';
+          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.9';
           document.getElementById('updateModalLatestVer').innerText = data.latest_version || (data.error ? '获取失败' : data.current_version);
 
           const badge = document.getElementById('updateStatusBadge');
