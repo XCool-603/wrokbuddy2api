@@ -510,6 +510,51 @@ func (h *Handler) normalizeModelForUser(u *usermgr.User, reqModel string) string
 	return clean
 }
 
+// isModelUnusableForPool 判断某模型在当前账号池中是否完全不可用（对应域无活跃号，或全部活跃号均 11102 不支持）。
+func (h *Handler) isModelUnusableForPool(modelID string) bool {
+	if h == nil || h.cfg.Pool == nil {
+		return false
+	}
+	clean := strings.TrimSpace(modelID)
+	if clean == "" || IsFreeRouteAlias(clean) || isDshVirtualModel(clean, stripModelRealmPrefix(clean)) {
+		return false
+	}
+	realm := ""
+	bare := clean
+	if strings.HasPrefix(strings.ToLower(clean), "global:") {
+		realm = "global"
+		bare = clean[len("global:"):]
+	} else if strings.HasPrefix(strings.ToLower(clean), "cn:") {
+		realm = "cn"
+		bare = clean[len("cn:"):]
+	}
+	if realm == "" {
+		return false
+	}
+	statuses := h.cfg.Pool.List()
+	if len(statuses) == 0 {
+		return false
+	}
+	activeInRealm := 0
+	blockedInRealm := 0
+	for _, st := range statuses {
+		if st.Disabled || st.ManualDisabled || st.Realm != realm {
+			continue
+		}
+		activeInRealm++
+		for _, rm := range st.RateLimitedModels {
+			if strings.EqualFold(rm.Model, bare) {
+				low := strings.ToLower(rm.Reason)
+				if strings.Contains(low, "11102") || strings.Contains(low, "not available") || strings.Contains(low, "not supported") {
+					blockedInRealm++
+				}
+				break
+			}
+		}
+	}
+	return activeInRealm == 0 || (blockedInRealm >= activeInRealm)
+}
+
 // isModelEntryAllowedForUser 判断 /v1/models 目录条目是否应对当前用户可见。
 func (h *Handler) isModelEntryAllowedForUser(u *usermgr.User, entry map[string]any) bool {
 	if u == nil || !u.IsModelRestricted() {
@@ -518,6 +563,10 @@ func (h *Handler) isModelEntryAllowedForUser(u *usermgr.User, entry map[string]a
 	id, _ := entry["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
+		return false
+	}
+	// 受限 / free 用户自动屏蔽池内不可用模型（无对应域号或全部 11102 不支持）
+	if h.isModelUnusableForPool(id) {
 		return false
 	}
 

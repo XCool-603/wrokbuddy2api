@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.6</span>
+              <span id="appVersionText">v1.3.7</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -596,7 +596,14 @@
               </h2>
               <p class="text-xs text-slate-400 mt-0.5">当前由账号池动态派生的可路由模型</p>
             </div>
-            <span id="modelCountBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">0</span>
+            <div class="flex items-center gap-1.5">
+              <div class="flex items-center rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[10px]" id="modelFilterBar">
+                <button type="button" onclick="setModelFilter('usable')" id="mfBtn-usable" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold transition">可用</button>
+                <button type="button" onclick="setModelFilter('free')" id="mfBtn-free" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">仅免费</button>
+                <button type="button" onclick="setModelFilter('all')" id="mfBtn-all" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">全部</button>
+              </div>
+              <span id="modelCountBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">0</span>
+            </div>
           </div>
 
           <div id="modelsList" class="space-y-2 max-h-[460px] overflow-y-auto pr-1 custom-scroll text-xs">
@@ -2573,7 +2580,28 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       tbody.innerHTML = html;
     }
 
+    window.currentModelFilter = window.currentModelFilter || 'usable';
+    function setModelFilter(mode) {
+      window.currentModelFilter = mode || 'usable';
+      ['usable', 'free', 'all'].forEach(k => {
+        const btn = document.getElementById('mfBtn-' + k);
+        if (!btn) return;
+        btn.className = (k === window.currentModelFilter)
+          ? 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold transition'
+          : 'px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition';
+      });
+      renderModels(window.cachedModels || [], window.cachedAccounts || []);
+    }
+    function isFreeModelCredits(credits, id) {
+      const lid = String(id || '').toLowerCase();
+      if (lid === 'auto-free' || lid === 'free') return true;
+      const c = String(credits || '').toLowerCase();
+      if (!c || c.includes('paid') || c.includes('收费')) return false;
+      return /^x?0(\.0+)?\b/.test(c.trim());
+    }
     function renderModels(models, accounts) {
+      window.cachedModels = models || [];
+      const filterMode = window.currentModelFilter || 'usable';
       const accountsList = accounts || window.cachedAccounts || [];
       const list = document.getElementById('modelsList');
       const select = document.getElementById('chatModel');
@@ -2586,6 +2614,8 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       let listHtml = '';
       let selectHtml = '';
       let hasPrevious = false;
+      let visibleCount = 0;
+      let hiddenCount = 0;
       for (const m of models) {
         const isGlobal = m.id.startsWith('global:');
         const bareModel = m.id.replace(/^(cn|global):/, '');
@@ -2648,6 +2678,18 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           availabilityBadge = `<span class="text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 rounded font-semibold" title="全部 ${totalRealmCount} 个账号健康就绪">● ${readyCount}/${totalRealmCount} 就绪</span>`;
         }
 
+        const isFreeEntry = isFreeModelCredits(m.credits, m.id);
+        const isVirtualRoute = m.id === 'auto-free' || m.id === 'free' || m.id === 'dsh';
+        const isUsableEntry = isVirtualRoute || (totalRealmCount > 0 && readyCount > 0);
+        if (filterMode === 'usable' && !isUsableEntry) {
+          hiddenCount++;
+          continue;
+        }
+        if (filterMode === 'free' && (!isFreeEntry || !isUsableEntry)) {
+          hiddenCount++;
+          continue;
+        }
+        visibleCount++;
         listHtml += `
           <div class="p-3 bg-slate-900/60 rounded-xl border border-slate-800/80 hover:border-slate-700 transition flex items-center justify-between group">
             <div class="space-y-1 max-w-[210px]">
@@ -2685,7 +2727,11 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           selectHtml += `<option value="${m.id}">${optionLabel}</option>`;
         }
       }
-      list.innerHTML = listHtml;
+      const countBadge = document.getElementById('modelCountBadge');
+      if (countBadge) {
+        countBadge.innerText = hiddenCount > 0 ? `${visibleCount} (已屏蔽 ${hiddenCount})` : String(visibleCount);
+      }
+      list.innerHTML = listHtml || '<div class="text-slate-500 text-center py-8">当前筛选下暂无可用模型，可切换「全部」查看</div>';
       select.innerHTML = selectHtml;
       if (hasPrevious) {
         select.value = previouslySelected;
@@ -5472,7 +5518,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           document.getElementById('updateStateChecking').classList.add('hidden');
           document.getElementById('updateStateResult').classList.remove('hidden');
 
-          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.6';
+          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.7';
           document.getElementById('updateModalLatestVer').innerText = data.latest_version || (data.error ? '获取失败' : data.current_version);
 
           const badge = document.getElementById('updateStatusBadge');
