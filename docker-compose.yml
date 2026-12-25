@@ -7,6 +7,7 @@ services:
     init: true
     environment:
       - TZ=Asia/Shanghai
+      - PROXY_POOL=socks5://warp-1:1080,socks5://warp-2:1080,socks5://warp-3:1080
     ports:
       - "7863:7863"
     volumes:
@@ -15,12 +16,57 @@ services:
       - ./auths:/app/auths
       - ./data:/app/data
       - ./config.json:/app/config.json:ro
+    depends_on:
+      - warp-1
+      - warp-2
+      - warp-3
 
-  # DeepSeek Harness (dsh) AI Agent 运行环境
-  # 使用开箱即用的专业 DSH 容器镜像（预编译 node-pty 原生模块，集成反代桥接与前端安全补丁）；
-  # 彻底解决 Alpine 环境下因缺少构建工具导致 node-pty 崩溃及启动时 npx 耗时卡死 ECONNREFUSED 问题。
-  # （若机器无法拉取 Docker Hub，也可切为 build: { context: ., dockerfile: Dockerfile.dsh } 本地构建）
+  # 自动多出口 Cloudflare WARP 代理池（免宿主机安装 warp-cli）
+  # 每个容器挂载独立目录自动注册/重连，由 wb2api 按账号 UID 自动分配并故障轮转。
+  warp-1:
+    image: caomingjun/warp:latest
+    container_name: workbuddy2api-warp-1
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./data/warp-1:/var/lib/cloudflare-warp
+
+  warp-2:
+    image: caomingjun/warp:latest
+    container_name: workbuddy2api-warp-2
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./data/warp-2:/var/lib/cloudflare-warp
+
+  warp-3:
+    image: caomingjun/warp:latest
+    container_name: workbuddy2api-warp-3
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./data/warp-3:/var/lib/cloudflare-warp
+
+  # DeepSeek Harness (dsh) AI Agent 运行环境（可选，默认不随主网关启动）
+  # 如需启用请执行：docker compose --profile dsh up -d
   dsh:
+    profiles:
+      - dsh
     image: smanx/deepseek-harness:latest
     container_name: workbuddy2api-dsh
     restart: unless-stopped
@@ -38,4 +84,3 @@ services:
       - ./data/dsh:/root/.dsh
     depends_on:
       - wb2api
-
