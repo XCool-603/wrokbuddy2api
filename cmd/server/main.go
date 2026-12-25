@@ -318,11 +318,15 @@ func main() {
 	}
 
 	// 初始化 DeepSeek Harness (dsh) 进程管理器
-	dshDir := filepath.Join("./data", "dsh")
-	if cfg.StateFile != "" {
-		dshDir = filepath.Join(filepath.Dir(cfg.StateFile), "dsh")
+	var dshManager *dshmgr.Manager
+	if strings.EqualFold(os.Getenv("ENABLE_DSH"), "1") || strings.EqualFold(os.Getenv("ENABLE_DSH"), "true") || strings.EqualFold(os.Getenv("WB2A_ENABLE_DSH"), "1") || strings.EqualFold(os.Getenv("WB2A_ENABLE_DSH"), "true") {
+		dshDir := filepath.Join("./data", "dsh")
+		if cfg.StateFile != "" {
+			dshDir = filepath.Join(filepath.Dir(cfg.StateFile), "dsh")
+		}
+		dshManager = dshmgr.New(dshDir)
 	}
-	dshManager := dshmgr.New(dshDir)
+	// disabled old unconditional init: dshManager := dshmgr.New(dshDir)
 
 	alertMgr := server.NewAlertManager(server.AlertConfig{
 		Enabled:   cfg.Alert.Enabled,
@@ -443,7 +447,9 @@ func main() {
 		if cErr := store.Close(); cErr != nil {
 			log.Printf("WARN: [server] redisstore close: %v", cErr)
 		}
-		dshManager.Stop()
+		if dshManager != nil {
+			dshManager.Stop()
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)

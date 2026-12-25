@@ -438,6 +438,7 @@ func (h *Handler) RegisterWebUI() {
 	h.mux.HandleFunc("POST /ui/oauth/import", h.withWebAuth(h.handleOAuthImport))
 	h.mux.HandleFunc("POST /ui/account/admin", h.withWebAuth(h.handleAccountAdmin))
 	h.mux.HandleFunc("POST /ui/account/update_token", h.withWebAuth(h.handleAccountUpdateToken))
+	h.mux.HandleFunc("POST /ui/account/proxy", h.withWebAuth(h.handleAccountProxy))
 	h.mux.HandleFunc("GET /ui/inflight/data", h.withWebAuth(h.handleInFlightData))
 	h.mux.HandleFunc("POST /ui/action/signin", h.withWebAuth(h.handleActionSignin))
 	h.mux.HandleFunc("GET /ui/checkin/history", h.withWebAuth(h.handleCheckinHistory))
@@ -601,6 +602,8 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		IsMyAccount       bool                    `json:"is_my_account"`
 		InviteCode        string                  `json:"invite_code,omitempty"`
 		InviteURL         string                    `json:"invite_url,omitempty"`
+		HasProxy          bool                      `json:"has_proxy,omitempty"`
+		Proxy             string                    `json:"proxy,omitempty"`
 		CheckinStatus     string                    `json:"checkin_status,omitempty"`
 		CheckinDetail     string                    `json:"checkin_detail,omitempty"`
 		CheckinAt         string                    `json:"checkin_at,omitempty"`
@@ -835,6 +838,14 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		if bd := getCachedCreditBreakdown(item.UID); bd != nil {
 			item.CreditDetail = bd
 		}
+		if h.cfg.Pool != nil {
+			if aObj := h.cfg.Pool.AuthByUID(item.UID); aObj != nil {
+				if pURL := aObj.ProxyURL(); pURL != "" {
+					item.HasProxy = true
+					item.Proxy = auth.MaskProxy(pURL)
+				}
+			}
+		}
 		if rec, ok := h.cfg.Pool.GetCheckinResultToday(item.UID); ok {
 			item.CheckinStatus = rec.Status
 			item.CheckinDetail = rec.Detail
@@ -928,6 +939,7 @@ func (h *Handler) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		"networkInfo":    netInfoPayload,
 		"hasPassword":    h.GetWebPassword() != "",
 		"currentVersion": CurrentVersion,
+		"dshEnabled":     h.cfg.DshMgr != nil,
 		"isDocker":       isDockerEnvironment(),
 		"recentLogs":     recentLogsPayload,
 		"stats":          statsPayload,

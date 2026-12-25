@@ -123,7 +123,7 @@
               PRO
             </span>
             <button id="versionBadgeBtn" onclick="checkAppUpdate(true)" title="点击检查更新" class="px-2 py-0.5 text-[10px] font-mono rounded-full bg-slate-800 text-slate-400 border border-slate-700 hover:border-indigo-500 transition flex items-center gap-1">
-              <span id="appVersionText">v1.3.9</span>
+              <span id="appVersionText">v1.3.10</span>
               <span id="updateAvailableDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping hidden"></span>
             </button>
           </div>
@@ -231,7 +231,7 @@
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           <span>在线调试 & 流水</span>
         </button>
-        <button id="mainTabBtn-dsh" onclick="switchMainTab('dsh')" class="px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-400 hover:text-white hover:bg-slate-800/60 transition whitespace-nowrap">
+        <button id="mainTabBtn-dsh" onclick="switchMainTab('dsh')" class="hidden px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-400 hover:text-white hover:bg-slate-800/60 transition whitespace-nowrap">
           <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
           <span class="flex items-center gap-1.5">
             <span>Agent (dsh)</span>
@@ -1966,6 +1966,25 @@ eyJhbGciOi...----refresh_token_here'></textarea>
       if (a && a.filename) deleteAccount(a.filename);
     }
 
+    async function editAccountProxy(uid) {
+      const a = (window.cachedAccounts || []).find(x => x.uid === uid);
+      const cur = (a && a.proxy) ? a.proxy : '';
+      const val = prompt(`为账号 ${a?.nickname || uid} 设置独立出站代理（支持 http:// / https:// / socks5://，留空则恢复默认）：`, cur);
+      if (val === null) return;
+      try {
+        const res = await fetch('/ui/account/proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uid, proxy: val.trim() })
+        });
+        const data = await res.json();
+        if (!res.ok) { alert('设置代理失败: ' + (data.error || res.status)); return; }
+        alert(data.has_proxy ? ('已绑定独立代理: ' + data.proxy) : '已清空独立代理，恢复默认出口');
+        refreshData();
+      } catch (err) {
+        alert('请求失败: ' + err);
+      }
+    }
     function openRowActionMenu(uid, ev) {
       if (ev) ev.stopPropagation();
       const menu = document.getElementById('rowActionMenu');
@@ -1988,6 +2007,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
         ${isRevivable ? `<button onclick="controlAccount('${a.uid}', 'revive'); closeRowActionMenu();" class="w-full text-left px-3 py-1.5 rounded-xl text-amber-300 hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer"><span>💫</span><span>复活账号</span></button>` : ''}
         ${isCooling ? `<button onclick="controlAccount('${a.uid}', 'clear_cooling'); closeRowActionMenu();" class="w-full text-left px-3 py-1.5 rounded-xl text-amber-300 hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer"><span>❄️</span><span>解除冷却</span></button>` : ''}
         <button onclick="openUpdateTokenByUid('${safeUid}'); closeRowActionMenu();" class="w-full text-left px-3 py-1.5 rounded-xl text-sky-300 hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer"><span>🔑</span><span>重填 Token</span></button>
+        <button onclick="editAccountProxy('${safeUid}'); closeRowActionMenu();" class="w-full text-left px-3 py-1.5 rounded-xl text-indigo-300 hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer"><span>🌐</span><span>${a.has_proxy ? '修改独立代理' : '绑定独立代理'}</span></button>
         ${isManualDisabled
           ? `<button onclick="controlAccount('${a.uid}', 'enable'); closeRowActionMenu();" class="w-full text-left px-3 py-1.5 rounded-xl text-emerald-300 hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer"><span>▶️</span><span>启用账号</span></button>`
           : `<button onclick="controlAccount('${a.uid}', 'disable'); closeRowActionMenu();" class="w-full text-left px-3 py-1.5 rounded-xl text-slate-300 hover:bg-slate-800 transition flex items-center gap-2 cursor-pointer"><span>⏸️</span><span>停用账号</span></button>`}
@@ -2110,6 +2130,9 @@ eyJhbGciOi...----refresh_token_here'></textarea>
         document.getElementById('modelCountBadge').innerText = (data.models || []).length;
 
         currentUser = data.currentUser || null;
+        window.dshEnabled = Boolean(data.dshEnabled);
+        const navDshTabBtn = document.getElementById('mainTabBtn-dsh');
+        if (navDshTabBtn) navDshTabBtn.classList.toggle('hidden', !window.dshEnabled);
         const navUserBadge = document.getElementById('navUserBadge');
         const navUsernameText = document.getElementById('navUsernameText');
         const navUserRoleTag = document.getElementById('navUserRoleTag');
@@ -5531,7 +5554,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
           document.getElementById('updateStateChecking').classList.add('hidden');
           document.getElementById('updateStateResult').classList.remove('hidden');
 
-          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.9';
+          document.getElementById('updateModalCurVer').innerText = data.current_version || 'v1.3.10';
           document.getElementById('updateModalLatestVer').innerText = data.latest_version || (data.error ? '获取失败' : data.current_version);
 
           const badge = document.getElementById('updateStatusBadge');
@@ -5897,7 +5920,7 @@ eyJhbGciOi...----refresh_token_here'></textarea>
     setInterval(refreshData, 5000);
     // 定期检查 dsh 状态（如果在 dsh tab）
     setInterval(() => {
-      if (currentActiveTab === 'dsh') {
+      if (currentActiveTab === 'dsh' && window.dshEnabled) {
         fetchDshStatus(false);
       }
     }, 5000);

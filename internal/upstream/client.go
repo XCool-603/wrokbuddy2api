@@ -646,6 +646,11 @@ type apiEnvelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
+type proxyClientPair struct {
+	http     *http.Client
+	chatHTTP *http.Client
+}
+
 // Client 上游 HTTP 客户端。Base 字段可覆盖便于测试。
 type Client struct {
 	HTTP *http.Client
@@ -654,6 +659,14 @@ type Client struct {
 	// Transport.ResponseHeaderTimeout 约束，流中空闲由 IdleTimeout 约束。
 	// 与 HTTP 共享同一个 *http.Transport 实例，连接池不重复。
 	ChatHTTP *http.Client
+
+	// ProxyPool 全局代理池列表（未给账号手动绑代理时自动按 UID 稳定分配，失败自动轮转）。
+	// 也可通过环境变量 PROXY_POOL / WB2A_PROXY_POOL 配置。
+	ProxyPool []string
+
+	proxyMu      sync.RWMutex
+	proxyClients map[string]*proxyClientPair
+	proxyOffsets map[string]int
 
 	// HeaderTimeout 聊天 SSE 首字节前（响应头）超时；<=0 表示未设置（回落 HTTP.Timeout）。
 	HeaderTimeout time.Duration
@@ -762,6 +775,58 @@ func (c *Client) chatHTTP() *http.Client {
 		return c.ChatHTTP
 	}
 	return c.HTTP
+}
+
+func (c *Client) pairForProxy(proxyURL string) *proxyClientPair {
+	p := strings.TrimSpace(proxyURL)
+	if p == "" {
+		return nil
+	}
+	c.proxyMu.RLock()
+	pair := c.proxyClients[p]
+	c.proxyMu.RUnlock()
+	if pair != nil {
+		return pair
+	}
+	c.proxyMu.Lock()
+	defer c.proxyMu.Unlock()
+	if c.proxyClients == nil {
+		c.proxyClients = make(map[string]*proxyClientPair)
+	}
+	if pair = c.proxyClients[p]; pair != nil {
+		return pair
+	}
+	tr := newTransportWithProxy(p)
+	timeout := 120 * time.Second
+	if c.HTTP != nil && c.HTTP.Timeout > 0 {
+		timeout = c.HTTP.Timeout
+	}
+	pair = &proxyClientPair{
+		http:     &http.Client{Timeout: timeout, Transport: tr},
+		chatHTTP: &http.Client{Timeout: 0, Transport: tr},
+	}
+	c.proxyClients[p] = pair
+	return pair
+}
+
+// httpForAccount 返回账号当前生效代理对应的 HTTP client（支持自动代理池分配与 {uid} 模板）。
+func (c *Client) httpForAccount(a *auth.Auth) *http.Client {
+	if a != nil {
+		if pair := c.pairForProxy(c.activeProxyForAccount(a)); pair != nil {
+			return pair.http
+		}
+	}
+	return c.HTTP
+}
+
+// chatHTTPForAccount 返回账号当前生效代理对应的聊天 SSE client。
+func (c *Client) chatHTTPForAccount(a *auth.Auth) *http.Client {
+	if a != nil {
+		if pair := c.pairForProxy(c.activeProxyForAccount(a)); pair != nil {
+			return pair.chatHTTP
+		}
+	}
+	return c.chatHTTP()
 }
 
 // defaultGlobalBase 缺省 global base（D5：config 未覆盖时默认 workbuddy.ai）。
@@ -925,7 +990,11 @@ func (c *Client) checkinMeterPaths(a *auth.Auth) []string {
 // body 读失败（连接中断/空闲掐流/截断）返回普通错误（非 *Error）——半截 body 不进
 // Classify，不参与账号惩罚（传输层故障不该喂熔断误罚号）。
 func (c *Client) doJSON(req *http.Request) (json.RawMessage, error) {
-	resp, err := c.HTTP.Do(req)
+	return c.doJSONForAccount(nil, req)
+}
+
+func (c *Client) doJSONForAccount(a *auth.Auth, req *http.Request) (json.RawMessage, error) {
+	resp, err := c.httpForAccount(a).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -1025,7 +1094,7 @@ func (c *Client) doRefreshToken(a *auth.Auth, rtSnapshot, atBefore string) error
 	c.RefreshHeaders(req, &hdrSnapshot)
 
 	// 网络 I/O（锁外，30s 上限）。
-	data, err := c.doJSON(req)
+	data, err := c.doJSONForAccount(a, req)
 	if err != nil {
 		return err
 	}
@@ -1140,14 +1209,15 @@ func (c *Client) ChatStreamContext(ctx context.Context, a *auth.Auth, body []byt
 		// 同时 monitorBody.Close 仍能独立 cancel 本分支（空闲掐流）。
 		reqCtx, cancel := context.WithCancel(ctx)
 		req = req.WithContext(reqCtx)
-		resp, err := c.chatHTTP().Do(req)
+		chatHC := c.chatHTTPForAccount(a)
+		resp, err := chatHC.Do(req)
 		if err != nil {
 			cancel()
 			log.Printf("ERR: [upstream] chat_stream acct=%s: transport error: %v", logfmt.Label(a.UID, a.Nickname), err)
-			// 传输层失败 → 清空共享连接池的空闲连接（连接层加固第 5 件）：
-			// 失败连接可能仍留在空闲池里，下一个请求会继续捡到它（kongjianguan
-			// 实测：仅靠 IdleConnTimeout 等过期不够，主动清池才断根）。
-			roundTripCloseIdle(c.chatHTTP().Transport)
+			roundTripCloseIdle(chatHC.Transport)
+			if next, ok := c.RotateProxyForAccount(a); ok {
+				log.Printf("WARN: [upstream] chat_stream acct=%s: 代理异常，已自动切换至下一代理 %s", logfmt.Label(a.UID, a.Nickname), auth.MaskProxy(next))
+			}
 			return nil, 0, nil, err
 		}
 		if resp.StatusCode >= 400 {
@@ -1419,7 +1489,7 @@ func (c *Client) fetchEnterpriseModels(a *auth.Auth) ([]ModelInfo, error) {
 	}
 	c.CommonHeaders(req, a) // 复用共享请求头（Origin/Referer/UA/Accept/Content-Type）
 	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.httpForAccount(a).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -1499,7 +1569,7 @@ func (c *Client) fetchV3Models(a *auth.Auth) ([]ModelInfo, error) {
 	// （Bearer + web UA → 400 code 12403，见 global-models-missing.md）。
 	c.CommonHeaders(req, a)
 	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.httpForAccount(a).Do(req)
 	if err != nil {
 		return nil, err
 	}
