@@ -19,8 +19,9 @@ func envProxyPool() []string {
 	return nil
 }
 
-// effectiveProxiesForAccount 返回某账号可用的代理列表（按优先级：账号专属列表 > 全局 PROXY_POOL）。
-// 未手动绑定代理时，按账号 UID 稳定哈希到代理池不同起点，实现零手动配置自动分配。
+// effectiveProxiesForAccount 返回某账号可用的代理列表（按优先级：账号专属列表 > 仅国际版生效的全局 PROXY_POOL）。
+// 默认国内版 (CN) 账号保持直连，不自动走海外 PROXY_POOL，避免触发国内站点异地机房风控与签到失败；
+// 如需强制全区走 PROXY_POOL，可显式设置环境变量 PROXY_POOL_ALL_REALMS=1。
 func (c *Client) effectiveProxiesForAccount(a *auth.Auth) []string {
 	if a == nil {
 		return nil
@@ -33,6 +34,11 @@ func (c *Client) effectiveProxiesForAccount(a *auth.Auth) []string {
 			out = append(out, auth.ExpandProxyTemplate(p, uid))
 		}
 		return out
+	}
+	allRealms := strings.EqualFold(os.Getenv("PROXY_POOL_ALL_REALMS"), "1") ||
+		strings.EqualFold(os.Getenv("PROXY_POOL_ALL_REALMS"), "true")
+	if !a.IsGlobal() && !allRealms {
+		return nil
 	}
 	pool := c.ProxyPool
 	if len(pool) == 0 {

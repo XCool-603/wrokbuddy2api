@@ -595,9 +595,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					uerr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody)}
 				}
 				if status == http.StatusUnauthorized || kind == upstream.ErrSessionDead {
-					// 若为 401 鉴权失效，且账号配有 refreshToken，先尝试静默刷新一次并救活账号
-					if acct.RefreshToken != "" {
-						if refErr := h.cfg.Upstream.RefreshToken(acct); refErr == nil {
+					if acct.RefreshTokenValue() != "" {
+						refErr := h.cfg.Upstream.RefreshToken(acct)
+						if refErr == nil {
 							_ = acct.SaveAtomic()
 							log.Printf("INFO: [server] acct=%s recovered from 401 via token refresh", logfmt.Label(acct.UID, acct.Nickname))
 							h.cfg.Pool.ClearSessionDead(acct.UID)
@@ -608,10 +608,23 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 							}
 							continue
 						}
+						// 仅当刷新接口明确返回 ErrSessionDead 时才累计连续死号计数（达 3 次才禁用）；
+						// 网络/代理抖动导致刷新失败只做短软冷却换号，绝不单次误杀健康号。
+						var refUE *upstream.Error
+						if errors.As(refErr, &refUE) && refUE.Kind == upstream.ErrSessionDead {
+							if h.cfg.Pool.NoteSessionDead(acct.UID) {
+								log.Printf("WARN: [server] acct=%s 连续 %d 次 401/12153 session dead，禁用账号", logfmt.Label(acct.UID, acct.Nickname), pool.SessionDeadThreshold())
+							} else {
+								h.cfg.Pool.Cooldown(acct.UID, pool.CoolSoft, 60*time.Second, "401 session check")
+							}
+						} else {
+							log.Printf("WARN: [server] acct=%s 401 refresh transient error (%v), soft-cooling 60s without disabling", logfmt.Label(acct.UID, acct.Nickname), refErr)
+							h.cfg.Pool.Cooldown(acct.UID, pool.CoolSoft, 60*time.Second, "401 refresh transient error")
+						}
+					} else {
+						log.Printf("WARN: [server] acct=%s session dead (401 unauthorized, no refresh token), disabling account", logfmt.Label(acct.UID, acct.Nickname))
+						h.cfg.Pool.Disable(acct.UID, "401 unauthorized session dead")
 					}
-					// 无 refreshToken 或刷新失败：该账号凭证已彻底失效，立即禁用，防继续污染池子与报错
-					log.Printf("WARN: [server] acct=%s session dead (401 unauthorized), disabling account", logfmt.Label(acct.UID, acct.Nickname))
-					h.cfg.Pool.Disable(acct.UID, "401 unauthorized session dead")
 					fail(acct.UID)
 					if r.Context().Err() != nil {
 						break
@@ -1081,13 +1094,24 @@ func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, mode
 		}
 		h.cfg.Pool.CooldownSoftRate(uid, jitterDur(wafCooldownBase), time.Time{}, "waf 403 block")
 	case upstream.ErrSessionDead:
-		h.cfg.Pool.Disable(uid, "12153 session dead")
-		if h.alertMgr != nil {
-			nick := uid
-			if a := h.cfg.Pool.AuthByUID(uid); a != nil {
-				nick = a.Nickname
+		a := h.cfg.Pool.AuthByUID(uid)
+		if a != nil && a.RefreshTokenValue() != "" {
+			if h.cfg.Pool.NoteSessionDead(uid) {
+				if h.alertMgr != nil {
+					h.alertMgr.NotifyBan(uid, a.Nickname, "12153 session dead")
+				}
+			} else {
+				h.cfg.Pool.Cooldown(uid, pool.CoolSoft, 60*time.Second, "12153 session check")
 			}
-			h.alertMgr.NotifyBan(uid, nick, "12153 session dead")
+		} else {
+			h.cfg.Pool.Disable(uid, "12153 session dead")
+			if h.alertMgr != nil {
+				nick := uid
+				if a != nil && a.Nickname != "" {
+					nick = a.Nickname
+				}
+				h.alertMgr.NotifyBan(uid, nick, "12153 session dead")
+			}
 		}
 	case upstream.ErrNotFound:
 		// 404 短冷却（软冷却），防雪崩。固定 notFoundCooldown，不随 soft_rate 退避：

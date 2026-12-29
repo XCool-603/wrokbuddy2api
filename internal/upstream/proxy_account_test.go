@@ -52,9 +52,16 @@ func TestProxyPoolAutoAllocationAndRotation(t *testing.T) {
 	c.ProxyPool = []string{"http://p1.local:8080", "http://p2.local:8080", "http://p3.local:8080"}
 
 	a := &auth.Auth{UID: "global-auto-1"}
+	a.SetRealm("global")
 	first := c.activeProxyForAccount(a)
 	if first == "" {
 		t.Fatalf("expected auto-assigned proxy from ProxyPool, got empty")
+	}
+	// CN 账号未手动绑代理时默认直连，不自动走海外 PROXY_POOL
+	cnAcct := &auth.Auth{UID: "cn-direct-1"}
+	cnAcct.SetRealm("cn")
+	if gotCN := c.activeProxyForAccount(cnAcct); gotCN != "" {
+		t.Fatalf("expected CN account to bypass PROXY_POOL by default, got %q", gotCN)
 	}
 	// 稳定性：重复查询同一账号返回同一个代理
 	if again := c.activeProxyForAccount(a); again != first {
