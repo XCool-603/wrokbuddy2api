@@ -52,6 +52,9 @@ type Auth struct {
 	// 则仅该用户的请求或 API Key 可以调用此账号。
 	Owner string
 
+	// Proxy 账号级独立出站代理（http:// / https:// / socks5://），为空时回落全局代理/环境变量。
+	Proxy string
+
 	// provider 账号身份提供商（"google" / "twitter" / "github" / "wechat" 等）。
 	provider string
 }
@@ -741,6 +744,13 @@ func Parse(raw []byte) (*Auth, error) {
 	}
 
 	owner := extractValString(m, "owner")
+	proxyURL := extractValString(m, "proxy")
+	if proxyURL == "" {
+		proxyURL = extractValString(authMap, "proxy")
+	}
+	if proxyURL == "" {
+		proxyURL = extractValString(dataMap, "proxy")
+	}
 	if owner == "" {
 		owner = extractValString(accountMap, "owner")
 	}
@@ -799,6 +809,7 @@ func Parse(raw []byte) (*Auth, error) {
 		Nickname:     nick,
 		DeviceToken:  deviceToken,
 		Owner:        owner,
+		Proxy:        proxyURL,
 		provider:     provider,
 	}
 
@@ -842,6 +853,9 @@ func (a *Auth) SaveAtomic() error {
 	}
 	if a.Owner != "" {
 		doc["owner"] = a.Owner
+	}
+	if a.Proxy != "" {
+		doc["proxy"] = a.Proxy
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
